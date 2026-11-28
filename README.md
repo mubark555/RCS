@@ -60,6 +60,7 @@
 - `supabase/migrations/2026-10-batch5.sql` — تصنيف الحضور في الاجتماعات (إلزامي/أساسي/اختياري) + المنظّم + الهدف، والأسماء البديلة للمستخدمين.
 - `supabase/migrations/2026-11-exceptional-approval.sql` — الموافقة الاستثنائية لأمل فضل وحسن حمدي (تخطي جميع الاعتمادات إلى الموافقة النهائية).
 - `supabase/migrations/2026-11-daily-attendance.sql` — جدول جلسات الدخول للحضور التلقائي اليومي (9:00 ص) لفاطمة السيد ولجين احمد ونورة احمد ووجد جندلي وأمل فضل وحسن حمدي — يحتاج في Vercel: `CRON_SECRET` و `SUPABASE_SERVICE_ROLE_KEY`.
+- `supabase/migrations/2026-11-28-file-index.sql` — فهرس وأرشفة الملفات: جدول `file_index` برقم أرشفة ثابت (`GCC-HOM-DSN-2026-0042`) يتولّد داخل Postgres، وعمودا `uploaded_by` / `uploaded_by_email` في `files`، وصلاحيات القراءة (العميل لمشروعه، والمالية لأصحابها). شغّله **بعد** `2026-11-role-permissions.sql`. للتراجع: `2026-11-28-file-index-rollback.sql` (يحذف الفهرس وأرقامه).
 
 ## ضوابط دورة الاعتماد والوصول
 

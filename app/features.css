@@ -905,3 +905,44 @@ th.pm-sticky { background: var(--surface-2); }
 .aix-stat.bad b { color: var(--primary-2); }
 .aix-list { margin: 6px 0 0; padding-inline-start: 18px; font-size: 12.5px; max-height: 220px; overflow: auto; line-height: 1.8; }
 .aix-list code { font-size: 11.5px; }
+
+/* ===== صفحة فهرس الأرشيف ===== */
+.aix-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.aix-cards { margin-bottom: 14px; }
+.aix-card-btn { font: inherit; text-align: start; cursor: pointer; border: 1px solid var(--border); }
+.aix-card-btn:hover, .aix-card-btn.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--ring); }
+.aix-filters select, .aix-filters input { min-width: 130px; }
+.aix-date { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.aix-date input { min-width: 0; width: 150px; }
+.aix-tbl-wrap { padding: 0; overflow-x: auto; }
+.aix-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.aix-tbl th { position: sticky; top: 0; text-align: start; background: var(--surface-2); color: var(--muted); font-weight: 700; padding: 9px 10px; white-space: nowrap; font-size: 12px; border-bottom: 1px solid var(--border); }
+.aix-tbl td { padding: 8px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.aix-tbl tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.aix-tbl tbody tr:hover td { background: var(--primary-soft); }
+.aix-tbl tr.del td { color: var(--muted); }
+.aix-tbl tr.del .aix-name span { text-decoration: line-through; }
+.aix-tbl .nowrap { white-space: nowrap; }
+.aix-code-cell { font-size: 11.5px; white-space: nowrap; color: var(--ink); }
+.aix-name { min-width: 150px; max-width: 240px; }
+.aix-name span, .aix-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aix-name small { font-size: 11px; margin-top: 2px; }
+.aix-task { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.aix-miss { color: var(--primary-2); font-size: 11.5px; }
+.aix-tbl td small { display: block; font-size: 11px; }
+.aix-conf, .aix-st { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; white-space: nowrap; background: var(--surface-2); border: 1px solid var(--border); }
+.aix-conf.finance { background: #fbf0de; color: #a86d17; border-color: #f2dcb4; }
+.aix-conf.public { background: var(--teal-soft); color: var(--teal); }
+.aix-st.active { background: var(--teal-soft); color: var(--teal); border-color: transparent; }
+.aix-st.deleted { background: var(--primary-soft); color: var(--primary-2); border-color: transparent; }
+.aix-tbl td.aix-actions, .aix-tbl th:last-child { position: sticky; inset-inline-end: 0; background: var(--surface); box-shadow: 8px 0 12px -10px rgba(0,0,0,.18); }
+.aix-tbl tbody tr:nth-child(even) td.aix-actions { background: var(--surface-2); }
+.aix-tbl th:last-child { background: var(--surface-2); }
+.aix-tbl td.aix-actions { white-space: nowrap; }
+.aix-tbl td.aix-actions .btn { margin-inline-start: 4px; }
+.aix-toast { position: fixed; bottom: 22px; inset-inline-start: 50%; transform: translateX(50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 13px; z-index: 80; cursor: pointer; box-shadow: var(--shadow-lg); max-width: calc(100vw - 32px); }
+.aix-permalink { max-width: 560px; margin: 40px auto; display: grid; gap: 12px; justify-items: start; }
+@media (max-width: 900px) {
+  .aix-cards { grid-template-columns: repeat(2, 1fr); }
+  .aix-filters input, .aix-filters select { min-width: 0; flex: 1 1 140px; }
+}

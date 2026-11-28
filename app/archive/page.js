@@ -1,122 +1,247 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { filesStore, isCloud } from "@/lib/store";
+import { filesStore, fileIndexStore, isCloud } from "@/lib/store";
 import { useRole, useProjectNames } from "@/components/RoleProvider";
-import { isFinanceFile } from "@/lib/constants";
+import { DATE_LOCALE } from "@/lib/constants";
 import Modal from "@/components/Modal";
 import Icon from "@/components/Icon";
+import { SOURCES, CONFIDENTIALITY, STATUSES, UNKNOWN_UPLOADER } from "@/lib/archiveIndex.mjs";
+import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS } from "@/lib/archiveView.mjs";
 
 const CATEGORIES = ["عقود", "تصاميم", "عروض", "تقارير", "فواتير", "محاضر", "تسجيلات", "أخرى"];
 
+// «فهرس الأرشيف»: سجل موحّد لكل ملف في GCC (مهما كان مصدره) برقم أرشفة ثابت.
+// الرابط الدائم /archive?file=<id> يفتح الملف بعد التحقق من الدخول والصلاحية (يُستخدم في Excel).
 export default function ArchivePage() {
-  const projectNames = useProjectNames();
-  const { can, clientProject, canFinance, scopeProjects } = useRole();
-  const readOnly = !can("archive", "edit");
-  const [files, setFiles] = useState(null);
-  const [fProject, setFProject] = useState("");
-  const [fCat, setFCat] = useState("");
-  const [q, setQ] = useState("");
+  const { can, canFinance, canFinanceEdit, scopeProjects, ready } = useRole();
+  const canEdit = can("archive", "edit");
+  const [rows, setRows] = useState(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [f, setF] = useState(EMPTY_FILTERS);
+  const [limit, setLimit] = useState(PAGE);
   const [modal, setModal] = useState(null); // 'upload' | 'link'
   const [busyId, setBusyId] = useState(null);
+  const [toast, setToast] = useState("");
+  const [linkState, setLinkState] = useState(null); // { status: 'loading'|'error'|'opening', row?, msg?, url? }
 
   async function reload() {
-    setFiles(await filesStore.list());
+    try {
+      setRows(await fileIndexStore.list());
+      setLoadErr("");
+    } catch (e) {
+      setRows([]);
+      setLoadErr(/file_index|schema cache|does not exist/i.test(e?.message || "")
+        ? "فهرس الأرشيف غير مفعّل في قاعدة البيانات بعد — شغّل supabase/migrations/2026-11-28-file-index.sql من Supabase."
+        : `تعذّر تحميل الفهرس: ${e?.message || e}`);
+    }
   }
+  useEffect(() => { reload(); }, []);
+
+  // الرابط الدائم: /archive?file=<id> — ننتظر تحميل صلاحيات المستخدم أولاً (قبلها القيم افتراضية)
+  const linkHandled = useRef(false);
   useEffect(() => {
-    reload().catch(() => setFiles([]));
-  }, []);
+    const id = new URLSearchParams(window.location.search).get("file");
+    if (!id) return;
+    if (!ready) { setLinkState({ status: "loading" }); return; }
+    if (linkHandled.current) return;
+    linkHandled.current = true;
+    setLinkState({ status: "loading" });
+    (async () => {
+      try {
+        const row = await fileIndexStore.get(id);
+        const allowed = row && visibleIndexRows([row], { scopeProjects, canFinance }).length === 1;
+        if (!allowed) { setLinkState({ status: "error", msg: "الملف غير موجود، أو ما عندك صلاحية عليه." }); return; }
+        if (row.status === "deleted") { setLinkState({ status: "error", row, msg: "هذا الملف محذوف من مصدره." }); return; }
+        const url = await toNavigable(await fileIndexStore.openUrl(row));
+        if (!url) { setLinkState({ status: "error", row, msg: "تعذّر الوصول لمحتوى الملف." }); return; }
+        setLinkState({ status: "opening", row, url });
+        window.location.assign(url);
+      } catch (e) {
+        setLinkState({ status: "error", msg: e?.message || "تعذّر فتح الملف." });
+      }
+    })();
+  }, [ready, scopeProjects, canFinance]);
 
-  const filtered = useMemo(() => {
-    if (!files) return [];
-    return files.filter((f) => {
-      // ملفات المشاريع خارج نطاق المستخدم لا تظهر (الملفات بلا مشروع للنطاق الكامل فقط)
-      if (scopeProjects && !scopeProjects.includes(f.project)) return false;
-      if (!canFinance && isFinanceFile(f)) return false;
-      if (fProject && f.project !== fProject) return false;
-      if (fCat && f.category !== fCat) return false;
-      if (q && !`${f.name} ${f.note}`.toLowerCase().includes(q.toLowerCase())) return false;
-      return true;
-    });
-  }, [files, fProject, fCat, q, scopeProjects, canFinance]);
+  const visible = useMemo(() => visibleIndexRows(rows || [], { scopeProjects, canFinance }), [rows, scopeProjects, canFinance]);
+  const filtered = useMemo(() => filterIndexRows(visible, f), [visible, f]);
+  const stats = useMemo(() => indexStats(visible), [visible]);
+  const opts = useMemo(() => filterOptions(visible), [visible]);
+  const set = (k) => (e) => { setF((s) => ({ ...s, [k]: e.target.value })); setLimit(PAGE); };
+  const active = Object.keys(EMPTY_FILTERS).some((k) => f[k] !== EMPTY_FILTERS[k]);
 
-  async function open(rec) {
-    setBusyId(rec.id);
+  async function open(row) {
+    setBusyId(row.id);
+    const w = window.open("", "_blank"); // نفتح النافذة فوراً حتى لا يمنعها المتصفح
     try {
-      const url = await filesStore.getUrl(rec);
-      window.open(url, "_blank");
+      const url = await toNavigable(await fileIndexStore.openUrl(row));
+      if (!url) throw new Error("تعذّر الوصول لمحتوى الملف.");
+      if (w) w.location.href = url; else window.location.assign(url);
+    } catch (e) {
+      if (w) w.close();
+      setToast(e?.message || "تعذّر فتح الملف.");
     } finally {
       setBusyId(null);
     }
   }
 
-  async function del(rec) {
-    if (!confirm(`حذف؟\n\n${rec.name}`)) return;
-    setBusyId(rec.id);
+  async function copyLink(row) {
+    const link = permalink(window.location.origin, row.id);
+    try { await navigator.clipboard.writeText(link); setToast("تم نسخ الرابط الدائم للملف."); }
+    catch { window.prompt("الرابط الدائم:", link); }
+  }
+
+  const canDelete = (row) => canEdit && row.status === "active" && FILES_SOURCES.includes(row.source) && (row.confidentiality !== "finance" || canFinanceEdit);
+
+  async function del(row) {
+    if (!confirm(`حذف الملف؟\n\n${row.archive_code}\n${row.name}\n\nيبقى في الفهرس بحالة «محذوف».`)) return;
+    setBusyId(row.id);
     try {
-      await filesStore.remove(rec);
+      const rec = (await filesStore.list()).find((x) => String(x.id) === String(row.source_ref));
+      if (rec) await filesStore.remove(rec);
+      else await fileIndexStore.upsert({ source: row.source, source_ref: row.source_ref, status: "deleted" });
       await reload();
+    } catch (e) {
+      setToast(`تعذّر الحذف: ${e?.message || e}`);
     } finally {
       setBusyId(null);
     }
   }
 
-  if (!files) return <div className="empty">جاري التحميل…</div>;
+  if (linkState) {
+    return (
+      <div className="card aix-permalink">
+        {linkState.status === "loading" && <p>جارٍ التحقق من صلاحيتك على الملف…</p>}
+        {linkState.status === "opening" && (
+          <>
+            <p>جارٍ فتح <b>{linkState.row.name}</b> <code dir="ltr">{linkState.row.archive_code}</code>…</p>
+            <a className="btn primary" href={linkState.url}>فتح الملف</a>
+          </>
+        )}
+        {linkState.status === "error" && (
+          <>
+            <p className="aix-warn"><Icon name="alert" size={15} /> {linkState.msg}</p>
+            {linkState.row && <p className="muted"><code dir="ltr">{linkState.row.archive_code}</code> — {linkState.row.name}</p>}
+          </>
+        )}
+        <button className="btn ghost" onClick={() => { window.history.replaceState(null, "", "/archive"); setLinkState(null); }}>عرض الفهرس</button>
+      </div>
+    );
+  }
+
+  if (!rows) return <div className="empty">جاري التحميل…</div>;
 
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-        <span className="pill" style={{ fontSize: 13, padding: "6px 12px" }}>{filtered.length} عنصر</span>
+      <div className="aix-head">
+        <span className="pill" style={{ fontSize: 13, padding: "6px 12px" }}>{filtered.length.toLocaleString("en-US")} ملف</span>
         <div style={{ marginInlineStart: "auto" }} />
-        {!readOnly && (
-          <button className="btn primary" onClick={() => setModal("upload")}><Icon name="upload" size={16} /> رفع ملف</button>
-        )}
+        {canEdit && <button className="btn ghost" onClick={() => setModal("link")}><Icon name="link" size={16} /> إضافة رابط</button>}
+        {canEdit && <button className="btn primary" onClick={() => setModal("upload")}><Icon name="upload" size={16} /> رفع ملف</button>}
       </div>
 
-      {!isCloud && !readOnly && (
-        <div className="card" style={{ borderColor: "#f3cfc9", background: "#fcece9", marginBottom: 14, fontSize: 13, color: "#cf4940" }}>
-          الوضع المحلي التجريبي: تُحفظ الملفات المرفوعة داخل متصفحك فقط. الروابط تعمل دائماً. عند ربط Supabase تُرفع للتخزين السحابي وتُشارك مع الفريق.
-        </div>
+      {loadErr && <div className="aix-warn strong"><Icon name="alert" size={15} /> {loadErr}</div>}
+      {!isCloud && canEdit && (
+        <div className="aix-warn">الوضع المحلي التجريبي: الملفات والفهرس محفوظة داخل متصفحك فقط.</div>
       )}
 
-      <div className="toolbar">
-        <input placeholder="بحث…" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 200 }} />
-        {!clientProject && (
-          <select value={fProject} onChange={(e) => setFProject(e.target.value)}>
+      <div className="fin-cards aix-cards">
+        <StatCard ico="file" tone="blue" v={stats.total.toLocaleString("en-US")} k="إجمالي الملفات" />
+        <StatCard ico="folder" tone="teal" v={fmtBytes(stats.size)} k="الحجم الكلي" />
+        <StatCard ico="calendar" tone="amber" v={stats.thisMonth.toLocaleString("en-US")} k="ملفات هذا الشهر" />
+        <StatCard ico="alert" tone="red" v={stats.incomplete.toLocaleString("en-US")} k="ناقصة البيانات"
+          on={f.incomplete} onClick={() => { setF((s) => ({ ...s, incomplete: !s.incomplete, status: "active" })); setLimit(PAGE); }}
+          title="بلا مشروع، أو بلا تصنيف، أو رافعها غير معروف — اضغط للفلترة" />
+      </div>
+
+      <div className="toolbar aix-filters">
+        <input placeholder="بحث بالاسم أو رقم الأرشفة أو الملاحظة…" value={f.q} onChange={set("q")} style={{ minWidth: 240, flex: 1 }} />
+        {scopeProjects?.length !== 1 && (
+          <select value={f.project} onChange={set("project")}>
             <option value="">كل المشاريع</option>
-            {projectNames.map((p) => <option key={p} value={p}>{p}</option>)}
+            {opts.projects.map((p) => <option key={p} value={p}>{p}</option>)}
+            {!scopeProjects && <option value="__none__">بدون مشروع</option>}
           </select>
         )}
-        <select value={fCat} onChange={(e) => setFCat(e.target.value)}>
+        <select value={f.category} onChange={set("category")}>
           <option value="">كل التصنيفات</option>
-          {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          {opts.categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
+        <select value={f.source} onChange={set("source")}>
+          <option value="">كل المصادر</option>
+          {Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select value={f.uploader} onChange={set("uploader")}>
+          <option value="">كل الرافعين</option>
+          {opts.uploaders.map((u) => <option key={u} value={u}>{u}</option>)}
+        </select>
+        <label className="aix-date"><span>من</span><input type="date" value={f.from} onChange={set("from")} /></label>
+        <label className="aix-date"><span>إلى</span><input type="date" value={f.to} onChange={set("to")} /></label>
+        <select value={f.status} onChange={set("status")}>
+          <option value="active">فعّال</option>
+          <option value="deleted">محذوف</option>
+          <option value="all">الكل</option>
+        </select>
+        {active && <button className="btn sm ghost" onClick={() => { setF(EMPTY_FILTERS); setLimit(PAGE); }}>مسح الفلاتر</button>}
       </div>
 
       {filtered.length === 0 ? (
-        <div className="empty">لا توجد عناصر بعد.</div>
+        <div className="empty">{visible.length ? "لا توجد ملفات تطابق الفلاتر." : "لا توجد ملفات في الفهرس بعد."}</div>
       ) : (
-        filtered.map((f) => (
-          <div className="list-card" key={f.id}>
-            <div className="ic" style={{ color: f.kind === "link" ? "var(--primary)" : "var(--text-2)" }}>
-              <Icon name={f.kind === "link" ? "link" : "file"} size={22} />
+        <div className="card aix-tbl-wrap">
+          <table className="aix-tbl">
+            <thead>
+              <tr>
+                <th>رقم الأرشفة</th><th>الاسم</th><th>المشروع</th><th>التصنيف</th><th>المصدر</th><th>المهمة</th>
+                <th>رفعه</th><th>تاريخ الرفع</th><th>الحجم</th><th>السرية</th><th>الحالة</th><th aria-label="إجراءات" />
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.slice(0, limit).map((r) => {
+                const miss = missingFields(r);
+                return (
+                  <tr key={r.id} className={r.status === "deleted" ? "del" : ""}>
+                    <td><code dir="ltr" className="aix-code-cell">{r.archive_code}</code></td>
+                    <td className="aix-name">
+                      <span title={r.name}>{r.name}</span>
+                      {r.drive_path && <small className="muted" title={r.drive_path}>{r.drive_path}</small>}
+                      {r.note && <small className="muted" title={r.note}>{r.note}</small>}
+                    </td>
+                    <td>{r.project || <span className="aix-miss">بلا مشروع</span>}</td>
+                    <td>{r.category && r.category !== "أخرى" ? r.category : <span className="aix-miss">{r.category || "بلا تصنيف"}</span>}</td>
+                    <td>{SOURCES[r.source] || r.source}</td>
+                    <td className="aix-task">{r.task_title || "—"}</td>
+                    <td>{r.uploaded_by_name && r.uploaded_by_name !== UNKNOWN_UPLOADER ? r.uploaded_by_name : <span className="aix-miss">غير معروف</span>}</td>
+                    <td className="nowrap">{fmtDate(r.uploaded_at)}</td>
+                    <td className="nowrap" dir="ltr">{fmtBytes(r.size)}</td>
+                    <td><span className={`aix-conf ${r.confidentiality}`}>{CONFIDENTIALITY[r.confidentiality] || r.confidentiality}</span></td>
+                    <td>
+                      <span className={`aix-st ${r.status}`}>{STATUSES[r.status] || r.status}</span>
+                      {r.status === "deleted" && (r.deleted_by || r.deleted_at) && (
+                        <small className="muted nowrap">{r.deleted_by}{r.deleted_at ? ` · ${fmtDate(r.deleted_at)}` : ""}</small>
+                      )}
+                      {r.status === "active" && miss.length > 0 && <small className="aix-miss" title={miss.join("، ")}>ناقص</small>}
+                    </td>
+                    <td className="aix-actions">
+                      {r.status === "active" && <button className="btn sm" disabled={busyId === r.id} onClick={() => open(r)}>فتح</button>}
+                      <button className="btn sm ghost icon" onClick={() => copyLink(r)} title="نسخ الرابط الدائم"><Icon name="link" size={14} /></button>
+                      {canDelete(r) && <button className="btn sm danger icon" disabled={busyId === r.id} onClick={() => del(r)} title="حذف"><Icon name="trash" size={14} /></button>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {filtered.length > limit && (
+            <div style={{ textAlign: "center", padding: 12 }}>
+              <button className="btn ghost" onClick={() => setLimit((l) => l + PAGE)}>عرض المزيد ({(filtered.length - limit).toLocaleString("en-US")} متبقي)</button>
             </div>
-            <div className="body">
-              <h4>{f.name}</h4>
-              <div className="meta">
-                {f.project && <span>{f.project}</span>}
-                {f.category && <span>{f.category}</span>}
-                {f.kind === "link" ? <span>رابط</span> : <span>{fmtSize(f.size)}</span>}
-                {f.created_at && <span>{new Date(f.created_at).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn")}</span>}
-              </div>
-              {f.note && <div style={{ marginTop: 5, fontSize: 13 }}>{f.note}</div>}
-            </div>
-            <div className="row-actions">
-              <button className="btn sm" disabled={busyId === f.id} onClick={() => open(f)}>فتح</button>
-              {!readOnly && <button className="btn sm danger icon" disabled={busyId === f.id} onClick={() => del(f)} title="حذف"><Icon name="trash" size={15} /></button>}
-            </div>
-          </div>
-        ))
+          )}
+        </div>
+      )}
+
+      {toast && (
+        <div className="aix-toast" role="status" onClick={() => setToast("")}>{toast}</div>
       )}
 
       {modal === "upload" && (
@@ -124,7 +249,37 @@ export default function ArchivePage() {
           <UploadForm onCancel={() => setModal(null)} onDone={async () => { setModal(null); await reload(); }} />
         </Modal>
       )}
+      {modal === "link" && (
+        <Modal title="إضافة رابط" onClose={() => setModal(null)}>
+          <LinkForm onCancel={() => setModal(null)} onDone={async () => { setModal(null); await reload(); }} />
+        </Modal>
+      )}
     </div>
+  );
+}
+
+const PAGE = 200;
+// المصادر المحفوظة في جدول files (تُحذف من هنا). ملفات Drive من صفحة Drive، والمرفقات من الشات.
+const FILES_SOURCES = ["archive", "link", "project_file", "task_attachment", "finance"];
+
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString(DATE_LOCALE, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
+
+// روابط data: لا تُفتح مباشرة في المتصفح (الوضع المحلي) — نحوّلها لرابط blob
+async function toNavigable(url) {
+  if (!url || !url.startsWith("data:")) return url;
+  const blob = await (await fetch(url)).blob();
+  return URL.createObjectURL(blob);
+}
+
+const TONES = { blue: ["#eaf1fd", "#2563eb"], teal: ["var(--teal-soft)", "var(--teal)"], amber: ["#fbf0de", "#c88a2e"], red: ["var(--primary-soft)", "var(--primary-2)"] };
+function StatCard({ ico, tone, v, k, onClick, on, title }) {
+  const [bg, fg] = TONES[tone] || TONES.blue;
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag type={onClick ? "button" : undefined} className={`fin-card${onClick ? " aix-card-btn" : ""}${on ? " on" : ""}`} onClick={onClick} title={title}>
+      <span className="fin-ic" style={{ background: bg, color: fg }}><Icon name={ico} size={22} /></span>
+      <div><div className="v">{v}</div><div className="k">{k}</div></div>
+    </Tag>
   );
 }
 
@@ -221,28 +376,4 @@ function LinkForm({ onDone, onCancel }) {
       </div>
     </form>
   );
-}
-
-function iconFor(f) {
-  if (f.kind === "link") {
-    if (/تسجيل/.test(f.category || "")) return "🎥";
-    if (/محاضر|محضر/.test(f.category || "")) return "📝";
-    return "🔗";
-  }
-  const m = (f.mime || "").toLowerCase();
-  const n = (f.name || "").toLowerCase();
-  if (m.startsWith("image/")) return "🖼️";
-  if (m.includes("pdf") || n.endsWith(".pdf")) return "📕";
-  if (n.match(/\.(xlsx?|csv)$/)) return "📊";
-  if (n.match(/\.(docx?|txt)$/)) return "📄";
-  if (n.match(/\.(pptx?)$/)) return "📽️";
-  if (n.match(/\.(zip|rar|7z)$/)) return "🗜️";
-  return "📎";
-}
-function fmtSize(bytes) {
-  if (!bytes) return "—";
-  const u = ["B", "KB", "MB", "GB"];
-  let i = 0, n = bytes;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }

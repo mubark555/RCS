@@ -35,7 +35,7 @@ const srv = http.createServer(async (req, res) => {
     const parent = q.match(/'([^']+)' in parents/)[1];
     const nm = q.match(/name='((?:\\'|[^'])*)'/);
     let list = [...files.values()].filter((f) => f.parents.includes(parent) && !f.trashed);
-    if (nm) list = list.filter((f) => f.name === nm[1].replace(/\\'/g, "'") && f.mimeType === FOLDER);
+    if (nm) list = list.filter((f) => f.name === nm[1].replace(/\\'/g, "'") && (!q.includes("mimeType=") || f.mimeType === FOLDER));
     return json(200, { files: list });
   }
   if (u.pathname === "/drive/v3/files" && req.method === "POST") {
@@ -44,6 +44,12 @@ const srv = http.createServer(async (req, res) => {
   const m = u.pathname.match(/^\/drive\/v3\/files\/(.+)$/);
   if (m && req.method === "GET") { const f = files.get(decodeURIComponent(m[1])); return f ? json(200, f) : json(404, { error: { message: "not found" } }); }
   if (m && req.method === "PATCH") { const f = files.get(decodeURIComponent(m[1])); Object.assign(f, JSON.parse(body)); return json(200, { id: f.id }); }
+  if (u.pathname === "/upload/drive/v3/files" && u.searchParams.get("uploadType") === "multipart") {
+    const meta = JSON.parse(body.split("\r\n\r\n")[1].split("\r\n--")[0]);
+    const id = `U${++n}`;
+    files.set(id, { id, ...meta, size: String(body.length), webViewLink: `https://drive/${id}`, content: body.split("\r\n\r\n")[2].split("\r\n--")[0] });
+    return json(200, { id, name: meta.name, webViewLink: `https://drive/${id}` });
+  }
   if (u.pathname === "/upload/drive/v3/files") {
     lastUploadInit = { query: Object.fromEntries(u.searchParams), headers: req.headers, body: JSON.parse(body) };
     res.writeHead(200, { Location: "https://upload.example/session/123" }); return res.end();
@@ -172,4 +178,19 @@ test("إكمال الربط ثم العمل برمز التحديث، ورسال
   await assert.rejects(D.accountOf({ ...linked, refreshToken: "REVOKED" }), /أعد الربط/);
   await D.revokeToken(rt);
   assert.equal(revoked, "REFRESH-1");
+});
+
+test("النسخة الشهرية: إنشاء مجلد الأرشيف، رفع ملف من الخادم (multipart)، والتحقق من عدم التكرار بالاسم", async () => {
+  const folder = await D.ensurePath(cfg, "root", ["الأرشيف", "فهارس شهرية"]);
+  const name = "فهرس-أرشيف-GCC-2026-11.xlsx";
+  assert.equal(await D.findInFolder(cfg, folder, name), null);
+  const up = await D.uploadBuffer(cfg, { parent: folder, name, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("XLSX-BYTES") });
+  assert.equal(up.name, name);
+  const stored = files.get(up.id);
+  assert.deepEqual(stored.parents, [folder]);
+  assert.equal(stored.content, "XLSX-BYTES");
+  const found = await D.findInFolder(cfg, folder, name);
+  assert.equal(found.id, up.id);
+  // نفس المجلد لا يُنشأ مرتين
+  assert.equal(await D.ensurePath(cfg, "root", ["الأرشيف", "فهارس شهرية"]), folder);
 });

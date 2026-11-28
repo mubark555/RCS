@@ -10,7 +10,7 @@ import {
   authUrl, exchangeCode, revokeToken, seal, unseal, signState, readState, folderIdFrom, accountOf, folderInfo,
   fileMeta, FOLDER_MIME, loadDriveCfg,
 } from "@/lib/googleDrive.mjs";
-import { driveEntry, drivePathText } from "@/lib/driveIndex.mjs";
+import { driveEntry, drivePathText, ARCHIVE_FOLDER } from "@/lib/driveIndex.mjs";
 import { activityLabel } from "@/lib/fileIndexEntries.mjs";
 import { SERVICE_KEY_MISSING } from "@/lib/archiveSync.mjs";
 
@@ -39,7 +39,11 @@ async function authorize(req) {
   if (!isActiveUserEmail(users, email)) return { error: "حسابك غير مخوّل.", status: 403 };
   const user = (users || []).find((u) => String(u.email || "").trim().toLowerCase() === email);
   const p = resolvePerms(user, perms?.value || {}, fin?.value || null);
-  return { sb, user, level: p.sections.drive || "none", admin: atLeast(p.sections.settings, "edit"), stored: stored?.value || null };
+  return {
+    sb, user, level: p.sections.drive || "none", admin: atLeast(p.sections.settings, "edit"), stored: stored?.value || null,
+    // مجلد «الأرشيف» (النسخ الشهرية الإدارية الكاملة للفهرس) لمن يملك المالية + تعديل التخصيص فقط
+    archiveAdmin: atLeast(p.sections.settings, "edit") && atLeast(p.sections.finance, "view"),
+  };
 }
 
 // الإعداد الفعلي: مفاتيح البيئة + الحساب المربوط
@@ -68,6 +72,7 @@ async function recordDriveFile(cfg, auth, id) {
   const f = await fileMeta(cfg, id);
   if (f.mimeType === FOLDER_MIME) return { indexed: false, reason: "مجلد" };
   const trail = await trailOf(cfg, (f.parents || [])[0]); // يرفض أي ملف خارج المجلد الرئيسي
+  if (trail[0]?.name === ARCHIVE_FOLDER) return { indexed: false }; // النسخ الإدارية لا تدخل الفهرس
   const ctx = await indexContext(svc);
   const entry = driveEntry(f, {
     trail, rootName: auth.stored?.root_name || "", ...ctx,
@@ -166,9 +171,20 @@ export async function POST(req) {
 
     if (!driveReady(cfg)) return fail("Google Drive غير مربوط بعد.", 503);
     const { id, parent, names, name, mime, size } = body;
+    // حماية مجلد «الأرشيف» الإداري: لا يُعرض ولا يُفتح ولا يُرفع إليه إلا لأصحاب المالية + التخصيص
+    if (!auth.archiveAdmin) {
+      const target = action === "ensure" || action === "upload" ? parent : id;
+      const top = target && target !== "root" ? (await trailOf(cfg, target))[0] : null;
+      const firstName = String((Array.isArray(names) ? names : [])[0] || "").replace(/[\\/]+/g, "-").trim();
+      if (top?.name === ARCHIVE_FOLDER || (action === "ensure" && (!parent || parent === "root") && firstName === ARCHIVE_FOLDER)) {
+        return fail("هذا المجلد إداري (النسخ الشهرية لفهرس الأرشيف) ومتاح لأصحاب صلاحية المالية وتخصيص النظام فقط.", 403);
+      }
+    }
     if (action === "list") {
       const trail = await trailOf(cfg, id);
-      return Response.json({ items: await listChildren(cfg, id), trail });
+      let items = await listChildren(cfg, id);
+      if (!auth.archiveAdmin && (!id || id === "root")) items = items.filter((x) => !(x.kind === "folder" && x.name === ARCHIVE_FOLDER));
+      return Response.json({ items, trail });
     }
     if (action === "trail") return Response.json({ trail: await trailOf(cfg, id) });
     if (action === "ensure") {

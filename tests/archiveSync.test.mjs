@@ -185,3 +185,11 @@ test("الدفعات تُستأنف من آخر نقطة عند انتهاء ا�
   assert.equal([...db.index.values()].filter((x) => x.source === "archive").length, files.length);
   assert.equal(r.stats.inserted, files.length + 6);
 });
+
+test("مجلد «الأرشيف» (النسخ الشهرية الإدارية) لا يدخل الفهرس", async () => {
+  const tree = { root: [{ id: "A", name: "الأرشيف", mimeType: FOLDER_MIME }, { id: "x1", name: "a.pdf", mimeType: "application/pdf" }],
+    A: [{ id: "M", name: "فهارس شهرية", mimeType: FOLDER_MIME }], M: [{ id: "xl", name: "فهرس-أرشيف-GCC-2026-11.xlsx", mimeType: "x" }] };
+  const db = fakeDb();
+  await run(newRun(), db, fakeDrive(tree));
+  assert.deepEqual([...db.index.keys()], ["drive|x1"]);
+});

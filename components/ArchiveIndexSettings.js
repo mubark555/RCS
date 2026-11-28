@@ -8,7 +8,8 @@ import Icon from "@/components/Icon";
 import { DATE_LOCALE } from "@/lib/constants";
 import { projectCodeTable, isValidCode, formatArchiveCode, CATEGORY_CODES, normName } from "@/lib/archiveIndex.mjs";
 import { PHASE_LABELS } from "@/lib/archiveSync.mjs";
-import { syncCall } from "@/lib/archiveIndexClient";
+import { syncCall, archiveIndexCall } from "@/lib/archiveIndexClient";
+import { previousMonth } from "@/lib/archiveMonthly.mjs";
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString(DATE_LOCALE, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -22,6 +23,7 @@ export default function ArchiveIndexSettings() {
       </p>
       <ProjectCodes />
       <SyncPanel />
+      <MonthlyPanel />
     </div>
   );
 }
@@ -228,6 +230,68 @@ function Stat({ n, label, tone }) {
     <div className={`aix-stat ${tone || ""}`}>
       <b>{Number(n || 0).toLocaleString("en-US")}</b>
       <span>{label}</span>
+    </div>
+  );
+}
+
+// النسخة الشهرية التلقائية (إدارية كاملة) — لأصحاب المالية + تعديل التخصيص فقط
+function MonthlyPanel() {
+  const { can, canFinance } = useRole();
+  const allowed = can("settings", "edit") && canFinance;
+  const [st, setSt] = useState(null);
+  const [error, setError] = useState("");
+  const [month, setMonth] = useState(() => previousMonth(new Date()).key);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+
+  const load = () => archiveIndexCall("monthly", { action: "status" }).then(setSt).catch((e) => setError(e.message));
+  useEffect(() => { if (allowed && isCloud) load(); }, [allowed]);
+  if (!allowed || !isCloud) return null;
+
+  async function runNow() {
+    setBusy(true); setResult(""); setError("");
+    try {
+      const r = await archiveIndexCall("monthly", { month });
+      setResult(r.pending ? r.reason : r.skipped ? r.reason : `تم إنشاء ${r.file} (${r.rows} ملف) في Drive.${r.note ? ` ${r.note}` : ""}`);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const s = st?.state || {};
+  return (
+    <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
+      <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>النسخة الشهرية التلقائية</div>
+      <p className="muted" style={{ fontSize: 12.5, margin: "0 0 10px" }}>
+        أول كل شهر (بتوقيت الرياض) يزامن النظام الفهرس ويحفظ Excel إداري كامل للشهر السابق في Google Drive:
+        <b> الأرشيف / فهارس شهرية</b>. هذا المجلد يظهر لأصحاب صلاحية المالية وتخصيص النظام فقط، ولا يدخل الفهرس.
+      </p>
+      {st && !st.cron && <div className="aix-warn"><Icon name="alert" size={14} /> CRON_SECRET غير مضاف في Vercel — التشغيل التلقائي متوقف (التشغيل اليدوي هنا يعمل).</div>}
+      {s.last_error && <div className="aix-warn"><Icon name="alert" size={14} /> آخر خطأ: {s.last_error}</div>}
+      {error && <div className="aix-warn"><Icon name="alert" size={14} /> {error}</div>}
+      {s.pending_month && <div className="aix-progress"><b>بانتظار الإكمال: {s.pending_month}</b><span>المزامنة لم تكتمل — يكمل الكرون غداً.</span></div>}
+      {s.file && (
+        <div className="aix-summary">
+          <div style={{ fontSize: 13 }}>
+            آخر نسخة: <b dir="ltr">{s.done_month}</b> — {s.file.link ? <a href={s.file.link} target="_blank" rel="noreferrer">{s.file.name}</a> : s.file.name}
+            {s.file.rows != null ? ` (${s.file.rows} ملف)` : ""} <span className="muted">— {fmt(s.file.at)}</span>
+          </div>
+          {s.history?.length > 1 && (
+            <details>
+              <summary style={{ cursor: "pointer", fontSize: 12.5 }}>النسخ السابقة ({s.history.length - 1})</summary>
+              <ul className="aix-list">{s.history.slice(1).map((h) => <li key={h.id}>{h.link ? <a href={h.link} target="_blank" rel="noreferrer">{h.name}</a> : h.name} — {h.rows} ملف</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
+        <label className="aix-date"><span>الشهر</span><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+        <button className="btn" disabled={busy || !month} onClick={runNow}>{busy ? "جارٍ الإنشاء…" : "إنشاء نسخة هذا الشهر الآن"}</button>
+        {result && <span className="muted" style={{ fontSize: 12.5 }}>{result}</span>}
+      </div>
     </div>
   );
 }

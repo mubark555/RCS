@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { filesStore, fileIndexStore, isCloud } from "@/lib/store";
+import { filesStore, fileIndexStore, activityStore, appSettings, isCloud } from "@/lib/store";
 import { useRole, useProjectNames } from "@/components/RoleProvider";
 import { DATE_LOCALE } from "@/lib/constants";
 import Modal from "@/components/Modal";
@@ -14,7 +14,7 @@ const CATEGORIES = ["عقود", "تصاميم", "عروض", "تقارير", "ف�
 // «فهرس الأرشيف»: سجل موحّد لكل ملف في GCC (مهما كان مصدره) برقم أرشفة ثابت.
 // الرابط الدائم /archive?file=<id> يفتح الملف بعد التحقق من الدخول والصلاحية (يُستخدم في Excel).
 export default function ArchivePage() {
-  const { can, canFinance, canFinanceEdit, scopeProjects, ready } = useRole();
+  const { can, canFinance, canFinanceEdit, scopeProjects, ready, viewer, projects } = useRole();
   const canEdit = can("archive", "edit");
   const [rows, setRows] = useState(null);
   const [loadErr, setLoadErr] = useState("");
@@ -23,6 +23,7 @@ export default function ArchivePage() {
   const [modal, setModal] = useState(null); // 'upload' | 'link'
   const [busyId, setBusyId] = useState(null);
   const [toast, setToast] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [linkState, setLinkState] = useState(null); // { status: 'loading'|'error'|'opening', row?, msg?, url? }
 
   async function reload() {
@@ -85,6 +86,49 @@ export default function ArchivePage() {
     }
   }
 
+  // تصدير Excel: نفس الصفوف المعروضة (الصلاحيات + الفلاتر الحالية) — exceljs يُحمَّل عند الضغط فقط
+  async function exportExcel() {
+    if (!filtered.length) { setToast("ما فيه ملفات تطابق الفلاتر للتصدير."); return; }
+    setExporting(true);
+    try {
+      const [{ default: ExcelJS }, X, codes, sync] = await Promise.all([
+        import("exceljs"),
+        import("@/lib/archiveExport.mjs"),
+        appSettings.get("archive_codes").catch(() => null),
+        appSettings.get("archive_sync").catch(() => null),
+      ]);
+      const model = X.buildExportModel(filtered, {
+        filters: f,
+        exportedBy: viewer?.name || "",
+        now: new Date(),
+        origin: window.location.origin,
+        projectNames: (projects || []).map((p) => p.name),
+        codeOverrides: codes?.projects || {},
+        lastSync: sync?.last || null,
+      });
+      const wb = X.writeWorkbook(ExcelJS, model, themeFromCss());
+      const buf = await wb.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = X.exportFileName(new Date());
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      activityStore.log({
+        actor: viewer?.name || "", action: "export", entity: "فهرس الأرشيف",
+        label: `Excel — ${filtered.length.toLocaleString("en-US")} ملف — ${X.filtersText(f)}`,
+        details: { rows: filtered.length, filters: f },
+      });
+      setToast(`تم تصدير ${filtered.length.toLocaleString("en-US")} ملف إلى Excel.`);
+    } catch (e) {
+      setToast(`تعذّر التصدير: ${e?.message || e}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   async function copyLink(row) {
     const link = permalink(window.location.origin, row.id);
     try { await navigator.clipboard.writeText(link); setToast("تم نسخ الرابط الدائم للملف."); }
@@ -136,6 +180,9 @@ export default function ArchivePage() {
       <div className="aix-head">
         <span className="pill" style={{ fontSize: 13, padding: "6px 12px" }}>{filtered.length.toLocaleString("en-US")} ملف</span>
         <div style={{ marginInlineStart: "auto" }} />
+        <button className="btn ghost" onClick={exportExcel} disabled={exporting || !filtered.length} title="تصدير الملفات المعروضة (بالفلاتر الحالية) إلى Excel">
+          <Icon name="download" size={16} /> {exporting ? "جارٍ التصدير…" : "تصدير Excel"}
+        </button>
         {canEdit && <button className="btn ghost" onClick={() => setModal("link")}><Icon name="link" size={16} /> إضافة رابط</button>}
         {canEdit && <button className="btn primary" onClick={() => setModal("upload")}><Icon name="upload" size={16} /> رفع ملف</button>}
       </div>
@@ -269,6 +316,21 @@ async function toNavigable(url) {
   if (!url || !url.startsWith("data:")) return url;
   const blob = await (await fetch(url)).blob();
   return URL.createObjectURL(blob);
+}
+
+// ألوان الهوية الفعلية من متغيرات CSS (تشمل اللون الأساسي المخصّص من «تخصيص النظام»)
+function themeFromCss() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n) => {
+    const x = cs.getPropertyValue(n).trim();
+    if (/^#[0-9a-f]{6}$/i.test(x)) return x;
+    if (/^#[0-9a-f]{3}$/i.test(x)) return `#${x.slice(1).split("").map((c) => c + c).join("")}`;
+    return undefined;
+  };
+  return {
+    primary: v("--primary"), primary2: v("--primary-2"), primarySoft: v("--primary-soft"), ink: v("--ink"), text2: v("--text-2"),
+    muted: v("--muted"), surface2: v("--surface-2"), border: v("--border"), teal: v("--teal"), tealSoft: v("--teal-soft"),
+  };
 }
 
 const TONES = { blue: ["#eaf1fd", "#2563eb"], teal: ["var(--teal-soft)", "var(--teal)"], amber: ["#fbf0de", "#c88a2e"], red: ["var(--primary-soft)", "var(--primary-2)"] };

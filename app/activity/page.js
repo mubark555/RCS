@@ -41,6 +41,7 @@ const ACTION_META = {
   revision: { verb: "طلب تعديل على", color: "#d97706", ico: "alert" },
   submit: { verb: "أرسل للمراجعة", color: "#7c3aed", ico: "arrow" },
   recall: { verb: "سحب لعنده للتعديل", color: "#0891b2", ico: "arrow" },
+  export: { verb: "صدّر", color: "#0d9488", ico: "upload" },
   login: { verb: "سجّل دخوله إلى النظام", color: "#7c3aed", ico: "arrow" },
   logout: { verb: "سجّل خروجه من النظام", color: "#64748b", ico: "arrow" },
   idle: { verb: "انتهت جلسته (آخر ظهور)", color: "#94a3b8", ico: "clock" },

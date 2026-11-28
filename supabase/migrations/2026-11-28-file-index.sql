@@ -322,7 +322,15 @@ begin
     if not public.can_write_index(v_src, v_new.project, v_conf) then
       raise exception 'لا تملك صلاحية تسجيل هذا الملف في الفهرس' using errcode = '42501';
     end if;
-    if not v_svc then
+    if not v_svc and coalesce(v_new.status, 'active') = 'deleted' then
+      -- أول تسجيل لملف قديم لحظة حذفه: الرافع من بيانات المصدر (أو «غير معروف»)، والحاذف من الجلسة
+      if coalesce(v_new.uploaded_by_name, '') = '' then
+        v_new.uploaded_by_name := 'غير معروف — قبل تفعيل الفهرسة';
+        v_new.uploaded_by_email := ''; v_new.uploaded_by_role := '';
+      end if;
+      v_new.deleted_by := v_name;
+      v_new.deleted_at := now();
+    elsif not v_svc then
       v_new.uploaded_by_name  := v_name;
       v_new.uploaded_by_email := v_email;
       v_new.uploaded_by_role  := v_role;

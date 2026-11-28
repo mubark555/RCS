@@ -8,7 +8,10 @@ import { resolvePerms, atLeast } from "@/lib/permissions";
 import {
   driveConfig, driveReady, listChildren, trailOf, ensurePath, startUpload, trash,
   authUrl, exchangeCode, revokeToken, seal, unseal, signState, readState, folderIdFrom, accountOf, folderInfo,
+  fileMeta, FOLDER_MIME,
 } from "@/lib/googleDrive.mjs";
+import { driveEntry, drivePathText } from "@/lib/driveIndex.mjs";
+import { activityLabel } from "@/lib/fileIndexEntries.mjs";
 
 export const runtime = "nodejs";
 const STORE_KEY = "drive_oauth"; // { enc, email, root, root_name, connected_at, by } — رمز التحديث مشفّر
@@ -48,7 +51,64 @@ function loadCfg(stored) {
   return cfg;
 }
 
-const NEED = { status: "view", list: "view", trail: "view", ensure: "edit", upload: "edit", trash: "edit", connect: "admin", finish: "admin", disconnect: "admin" };
+// ---------- فهرس الأرشيف ----------
+// الكتابة في file_index لملفات Drive من الخادم فقط (مفتاح service role) بعد التحقق من الملف عبر Drive API.
+function serviceDb() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+}
+
+async function indexContext(sb) {
+  const [{ data: map }, { data: projects }] = await Promise.all([
+    sb.from("app_settings").select("value").eq("key", "drive_map").maybeSingle(),
+    sb.from("projects").select("name"),
+  ]);
+  return { projectMap: map?.value && typeof map.value === "object" ? map.value : {}, projects: (projects || []).map((p) => p.name) };
+}
+
+// يسجّل ملف Drive في الفهرس + سجل الأنشطة. يرجع { indexed, archive_code } ولا يرمي خطأ أبداً.
+async function recordDriveFile(cfg, auth, id) {
+  const svc = serviceDb();
+  if (!svc) return { indexed: false, reason: "SUPABASE_SERVICE_ROLE_KEY غير مضبوط — لم يُسجَّل الملف في فهرس الأرشيف." };
+  const f = await fileMeta(cfg, id);
+  if (f.mimeType === FOLDER_MIME) return { indexed: false, reason: "مجلد" };
+  const trail = await trailOf(cfg, (f.parents || [])[0]); // يرفض أي ملف خارج المجلد الرئيسي
+  const ctx = await indexContext(svc);
+  const entry = driveEntry(f, {
+    trail, rootName: auth.stored?.root_name || "", ...ctx,
+    uploader: { name: auth.user?.name || "", email: auth.user?.email || "", role: auth.user?.role || "" },
+  });
+  if (entry.task_title) {
+    let q = svc.from("tasks").select("id").eq("task", entry.task_title).limit(1);
+    if (entry.project) q = q.eq("project", entry.project);
+    const { data: t } = await q;
+    if (t?.[0]?.id) entry.task_id = String(t[0].id);
+  }
+  const { data: row, error } = await svc.rpc("file_index_upsert", { p: entry });
+  if (error) return { indexed: false, reason: error.message };
+  if (row?._inserted) {
+    await svc.from("activity").insert([{ actor: auth.user?.name || "", action: "create", entity: "ملف", label: activityLabel(row), entity_id: row.id, project: row.project || "" }]);
+  }
+  return { indexed: true, archive_code: row?.archive_code || "" };
+}
+
+// عند نقل ملف/مجلد لسلة Drive: الصفوف المطابقة في الفهرس تصير «محذوف» (بدون حذف الصف)
+async function markDriveDeleted(auth, { id, folderPath }) {
+  const svc = serviceDb();
+  if (!svc) return;
+  const by = auth.user?.name || "";
+  const now = new Date().toISOString();
+  let q = svc.from("file_index").select("*").eq("source", "drive").eq("status", "active");
+  q = folderPath ? q.like("drive_path", `${folderPath.replace(/[%_\\]/g, "\\$&")} / %`) : q.eq("source_ref", id);
+  const { data: rows } = await q;
+  for (const r of rows || []) {
+    const { data: row } = await svc.rpc("file_index_upsert", { p: { source: "drive", source_ref: r.source_ref, status: "deleted", deleted_by: by, deleted_at: now } });
+    if (row) await svc.from("activity").insert([{ actor: by, action: "delete", entity: "ملف", label: activityLabel(row), entity_id: row.id, project: row.project || "" }]);
+  }
+}
+
+const NEED = { status: "view", list: "view", trail: "view", ensure: "edit", upload: "edit", trash: "edit", record: "edit", connect: "admin", finish: "admin", disconnect: "admin" };
 const fail = (error, status) => Response.json({ error }, { status });
 
 export async function POST(req) {
@@ -126,8 +186,24 @@ export async function POST(req) {
       const url = await startUpload(cfg, { parent, name: String(name).slice(0, 250), mime, size, origin });
       return Response.json({ url });
     }
+    if (action === "record") {
+      if (!id) return fail("معرّف الملف مطلوب.", 400);
+      try {
+        return Response.json(await recordDriveFile(cfg, auth, String(id)));
+      } catch (e) {
+        if (e?.status === 403) return fail(e.message, 403);
+        return Response.json({ indexed: false, reason: e?.message || "تعذّر تسجيل الملف في الفهرس." });
+      }
+    }
     if (action === "trash") {
+      // نحفظ المسار قبل الحذف (للمجلدات: كل ما بداخلها يصير محذوفاً في الفهرس)
+      let folderPath = "";
+      try {
+        const meta = await fileMeta(cfg, id);
+        if (meta.mimeType === FOLDER_MIME) folderPath = drivePathText(auth.stored?.root_name || "", await trailOf(cfg, id));
+      } catch {}
       await trash(cfg, id);
+      await markDriveDeleted(auth, { id, folderPath }).catch(() => {});
       return Response.json({ ok: true });
     }
   } catch (e) {

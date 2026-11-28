@@ -66,6 +66,7 @@ test("السرية: الفواتير والمالية = finance دائماً", (
 test("جدول رموز المشاريع بلا تكرار للأسماء المتشابهة", () => {
   const t = projectCodeTable(["ZL.Tours", "Homera", "Brand New"]);
   assert.equal(t.filter((r) => r.code === "ZLT").length, 1);
+  assert.ok(t.some((r) => r.name === "ZL.Tours" && r.code === "ZLT")); // اسم النظام لا الافتراضي
   assert.ok(t.some((r) => r.name === "Brand New" && r.code === "BRA"));
   assert.deepEqual(t.at(-1), { name: "بدون مشروع", code: "GEN" });
 });

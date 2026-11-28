@@ -886,3 +886,22 @@ th.pm-sticky { background: var(--surface-2); }
 .mm-mail > svg { color: var(--muted); }
 .mm-rem { padding: 2px 9px; border-radius: 999px; background: #fff6e0; color: #92580b; border: 1px solid #f4dfae; font-weight: 600; }
 .mm-rem.done { background: #e9f7ee; color: #16794a; border-color: #bfe6cd; }
+
+/* ===== فهرس الأرشيف (تخصيص النظام) ===== */
+.aix-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.aix-code { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 6px 10px; font-size: 13px; }
+.aix-code > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aix-code input { width: 74px; text-align: center; font-weight: 700; letter-spacing: .5px; padding: 6px 8px; }
+.aix-code.ro b { font-family: ui-monospace, monospace; color: var(--primary-2); }
+.aix-warn { display: flex; gap: 8px; align-items: flex-start; background: var(--primary-soft); color: var(--primary-2); border: 1px solid var(--border-strong); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; margin: 8px 0; line-height: 1.7; }
+.aix-warn.strong { font-weight: 600; font-size: 13px; }
+.aix-warn svg { flex: none; margin-top: 3px; }
+.aix-progress { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--teal-soft); color: var(--teal); font-size: 12.5px; }
+.aix-summary { margin-top: 14px; display: grid; gap: 8px; }
+.aix-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
+.aix-stat { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; display: grid; gap: 2px; text-align: center; }
+.aix-stat b { font-size: 18px; color: var(--ink); }
+.aix-stat span { font-size: 12px; color: var(--text-2); }
+.aix-stat.bad b { color: var(--primary-2); }
+.aix-list { margin: 6px 0 0; padding-inline-start: 18px; font-size: 12.5px; max-height: 220px; overflow: auto; line-height: 1.8; }
+.aix-list code { font-size: 11.5px; }

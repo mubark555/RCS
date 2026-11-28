@@ -40,6 +40,8 @@ export default function DrivePage() {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [flash, setFlash] = useState(null);
+  const [indexWarn, setIndexWarn] = useState(""); // تنبيه فهرس الأرشيف (مثلاً: مفتاح الخدمة غير مضاف)
+  const noteIndex = (r) => { if (r?.index_warning) setIndexWarn(r.index_warning); };
   const hereRef = useRef(null);
 
   const refreshStatus = useCallback(async () => {
@@ -122,14 +124,14 @@ export default function DrivePage() {
   const uploadHere = (list) => run("here", async () => {
     const files = Array.from(list || []);
     if (!files.length) return;
-    for (const f of files) await drive.uploadTo(folder, f, viewer?.name);
+    for (const f of files) noteIndex(await drive.uploadTo(folder, f, viewer?.name));
     setFlash({ name: files.length > 1 ? `${files.length} ملفات` : files[0].name, path: [rootName, ...trail.map((t) => t.name)] });
     await load();
   });
 
   const del = (x) => {
     if (!confirm(`حذف ${x.kind === "folder" ? "المجلد وكل ما فيه" : "الملف"}؟\n\n${x.name}${mode === "real" ? "\n\n(ينتقل لسلة المحذوفات في Drive ويمكن استرجاعه)" : ""}`)) return;
-    run("del", async () => { await drive.remove(x.id); await load(); });
+    run("del", async () => { noteIndex(await drive.remove(x.id)); await load(); });
   };
 
   async function reset() {
@@ -212,6 +214,12 @@ export default function DrivePage() {
       </div>
 
       {err && <div className="drv-err"><Icon name="alert" size={15} /> {err}</div>}
+      {indexWarn && (
+        <div className="drv-err" role="alert">
+          <Icon name="alert" size={15} /> <span style={{ flex: 1 }}>{indexWarn}</span>
+          <button className="btn sm ghost" onClick={() => setIndexWarn("")}>إغلاق</button>
+        </div>
+      )}
       {flash && (
         <div className="drv-flash">
           <Icon name="check" size={16} /> {flash.note ? flash.note : <>تم رفع <b>{flash.name}</b> إلى: <span className="drv-path">{flash.path.join(" / ")}</span></>}
@@ -280,7 +288,7 @@ export default function DrivePage() {
             onUpload={async (files, names) => {
               const { parent, rest } = target(names);
               let dest = null;
-              for (const f of files) dest = (await drive.upload(f, rest, viewer?.name, parent)).parent;
+              for (const f of files) { const r = await drive.upload(f, rest, viewer?.name, parent); noteIndex(r); dest = r.parent; }
               setModal("");
               setFlash({ name: files.length > 1 ? `${files.length} ملفات` : files[0].name, path: [rootName, ...names] });
               setFolder(dest);

@@ -300,6 +300,20 @@ begin
         v_new.deleted_by := v_name;
         v_new.deleted_at := now();
       end if;
+      -- نطبّق قواعد الـ trigger مسبقاً لنعرف هل تغيّر شيء فعلاً (المزامنة لا تلمس الصفوف الثابتة)
+      v_new.confidentiality := v_conf;
+      if coalesce(v_old.uploaded_by_name, '') <> '' and v_old.uploaded_by_name <> 'غير معروف — قبل تفعيل الفهرسة' then
+        v_new.uploaded_by_name := v_old.uploaded_by_name; v_new.uploaded_by_email := v_old.uploaded_by_email;
+        v_new.uploaded_by_role := v_old.uploaded_by_role; v_new.uploaded_at := v_old.uploaded_at;
+      end if;
+      if v_new.status = 'active' then v_new.deleted_at := null; v_new.deleted_by := ''; end if;
+      if coalesce(v_new.ext, '') = '' then v_new.ext := v_old.ext; end if;
+      if v_new.status = 'deleted' and v_old.status = 'deleted' then
+        v_new.deleted_at := v_old.deleted_at; v_new.deleted_by := v_old.deleted_by;
+      end if;
+      if (to_jsonb(v_new) - 'updated_at') = (to_jsonb(v_old) - 'updated_at') then
+        return to_jsonb(v_old) || jsonb_build_object('_inserted', false, '_changed', false);
+      end if;
       update public.file_index set
         name = v_new.name, ext = v_new.ext, mime = v_new.mime, size = v_new.size,
         storage = v_new.storage, storage_path = v_new.storage_path, drive_file_id = v_new.drive_file_id,
@@ -312,7 +326,7 @@ begin
         checksum = v_new.checksum, note = v_new.note
       where id = v_old.id
       returning * into v_new;
-      return to_jsonb(v_new) || jsonb_build_object('_inserted', false);
+      return to_jsonb(v_new) || jsonb_build_object('_inserted', false, '_changed', true);
     end if;
 
     -- جديد
@@ -351,7 +365,7 @@ begin
         coalesce(v_new.status, 'active'), v_new.deleted_at, coalesce(v_new.deleted_by, ''),
         coalesce(v_new.checksum, ''), coalesce(v_new.note, ''))
       returning * into v_new;
-      return to_jsonb(v_new) || jsonb_build_object('_inserted', true);
+      return to_jsonb(v_new) || jsonb_build_object('_inserted', true, '_changed', true);
     exception when unique_violation then
       -- إدخال متزامن لنفس (source, source_ref): نعيد المحاولة كتحديث (التراجع يُرجع العدّاد أيضاً)
       if v_try >= 3 then raise; end if;
@@ -359,25 +373,80 @@ begin
   end loop;
 end $$;
 
--- دفعة (للمزامنة): يُرجع {inserted, updated, errors:[{source_ref, error}]}
-create or replace function public.file_index_upsert_many(p jsonb)
+-- ---------- المزامنة ----------
+-- ما شوهد في كل تشغيل مزامنة (لاكتشاف الملفات التي اختفت من مصدرها) — يُمسح بعد انتهاء التشغيل
+create table if not exists public.archive_sync_seen (
+  run_id     text not null,
+  source     text not null,
+  source_ref text not null,
+  primary key (run_id, source, source_ref)
+);
+
+-- دفعة (للمزامنة): يُرجع {inserted, updated, unchanged, errors:[…], inserted_rows:[…]}
+-- p_run: معرّف تشغيل المزامنة — يُسجَّل كل صف شوهد فيه (من الخادم فقط)
+drop function if exists public.file_index_upsert_many(jsonb);
+create or replace function public.file_index_upsert_many(p jsonb, p_run text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare
   v_item jsonb;
   v_res  jsonb;
   v_ins  int := 0;
   v_upd  int := 0;
+  v_same int := 0;
   v_err  jsonb := '[]'::jsonb;
+  v_rows jsonb := '[]'::jsonb;
 begin
+  if p_run is not null and not public.is_service_call() then
+    raise exception 'المزامنة من الخادم فقط' using errcode = '42501';
+  end if;
   for v_item in select * from jsonb_array_elements(coalesce(p, '[]'::jsonb)) loop
     begin
       v_res := public.file_index_upsert(v_item);
-      if (v_res ->> '_inserted')::boolean then v_ins := v_ins + 1; else v_upd := v_upd + 1; end if;
+      if (v_res ->> '_inserted')::boolean then
+        v_ins := v_ins + 1;
+        v_rows := v_rows || jsonb_build_object('archive_code', v_res ->> 'archive_code', 'name', v_res ->> 'name',
+                    'source', v_res ->> 'source', 'project', v_res ->> 'project', 'drive_path', v_res ->> 'drive_path',
+                    'uploaded_by_name', v_res ->> 'uploaded_by_name');
+      elsif (v_res ->> '_changed')::boolean then v_upd := v_upd + 1;
+      else v_same := v_same + 1;
+      end if;
+      if p_run is not null then
+        insert into public.archive_sync_seen (run_id, source, source_ref)
+        values (p_run, v_item ->> 'source', v_item ->> 'source_ref') on conflict do nothing;
+      end if;
     exception when others then
       v_err := v_err || jsonb_build_object('source', v_item ->> 'source', 'source_ref', v_item ->> 'source_ref', 'error', sqlerrm);
+      -- صف فشل تحديثه شوهد فعلاً في مصدره: لا يُعلَّم «محذوف» آخر التشغيل
+      if p_run is not null then
+        insert into public.archive_sync_seen (run_id, source, source_ref)
+        values (p_run, coalesce(v_item ->> 'source', ''), coalesce(v_item ->> 'source_ref', '')) on conflict do nothing;
+      end if;
     end;
   end loop;
-  return jsonb_build_object('inserted', v_ins, 'updated', v_upd, 'errors', v_err);
+  return jsonb_build_object('inserted', v_ins, 'updated', v_upd, 'unchanged', v_same, 'errors', v_err, 'inserted_rows', v_rows);
+end $$;
+
+-- آخر التشغيل: الصفوف الفعّالة من هذه المصادر التي لم تُشاهد = اختفت من مصدرها → «محذوف»
+create or replace function public.file_index_mark_missing(p_run text, p_sources text[], p_by text default 'مزامنة الفهرس')
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_rows jsonb;
+begin
+  if not public.is_service_call() then
+    raise exception 'المزامنة من الخادم فقط' using errcode = '42501';
+  end if;
+  with gone as (
+    update public.file_index f
+       set status = 'deleted', deleted_at = now(), deleted_by = coalesce(p_by, 'مزامنة الفهرس')
+     where f.status = 'active'
+       and f.source = any(p_sources)
+       and not exists (select 1 from public.archive_sync_seen s
+                       where s.run_id = p_run and s.source = f.source and s.source_ref = f.source_ref)
+    returning f.archive_code, f.name, f.source, f.project
+  )
+  select coalesce(jsonb_agg(to_jsonb(gone)), '[]'::jsonb) into v_rows from gone;
+  delete from public.archive_sync_seen where run_id = p_run;
+  return jsonb_build_object('deleted', jsonb_array_length(v_rows), 'rows', v_rows);
 end $$;
 
 -- صلاحيات الدوال
@@ -386,7 +455,8 @@ declare f text;
 begin
   foreach f in array array['archive_project_code(text)','next_archive_code(text,text,text,timestamptz)',
                            'file_index_guard()','can_read_index(text,text)','can_write_index(text,text,text)',
-                           'is_service_call()','file_index_upsert(jsonb)','file_index_upsert_many(jsonb)'] loop
+                           'is_service_call()','file_index_upsert(jsonb)','file_index_upsert_many(jsonb,text)',
+                           'file_index_mark_missing(text,text[],text)'] loop
     execute format('revoke all on function public.%s from public, anon', f);
   end loop;
 end $$;
@@ -395,15 +465,17 @@ revoke all on function public.next_archive_code(text,text,text,timestamptz) from
 grant execute on function public.archive_project_code(text)       to authenticated;
 grant execute on function public.can_read_index(text,text)        to authenticated;
 grant execute on function public.file_index_upsert(jsonb)         to authenticated;
-grant execute on function public.file_index_upsert_many(jsonb)    to authenticated;
+grant execute on function public.file_index_upsert_many(jsonb,text) to authenticated;
 
 -- =====================================================================
 --  RLS
 -- =====================================================================
 alter table public.file_index       enable row level security;
 alter table public.archive_counters enable row level security;
+alter table public.archive_sync_seen enable row level security;
 revoke all on public.file_index       from anon;
 revoke all on public.archive_counters from anon, authenticated;
+revoke all on public.archive_sync_seen from anon, authenticated;
 -- القراءة فقط مباشرة؛ الكتابة عبر file_index_upsert
 revoke all on public.file_index from authenticated;
 grant select on public.file_index to authenticated;

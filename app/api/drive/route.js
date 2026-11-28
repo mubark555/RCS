@@ -8,10 +8,11 @@ import { resolvePerms, atLeast } from "@/lib/permissions";
 import {
   driveConfig, driveReady, listChildren, trailOf, ensurePath, startUpload, trash,
   authUrl, exchangeCode, revokeToken, seal, unseal, signState, readState, folderIdFrom, accountOf, folderInfo,
-  fileMeta, FOLDER_MIME,
+  fileMeta, FOLDER_MIME, loadDriveCfg,
 } from "@/lib/googleDrive.mjs";
 import { driveEntry, drivePathText } from "@/lib/driveIndex.mjs";
 import { activityLabel } from "@/lib/fileIndexEntries.mjs";
+import { SERVICE_KEY_MISSING } from "@/lib/archiveSync.mjs";
 
 export const runtime = "nodejs";
 const STORE_KEY = "drive_oauth"; // { enc, email, root, root_name, connected_at, by } — رمز التحديث مشفّر
@@ -41,15 +42,8 @@ async function authorize(req) {
   return { sb, user, level: p.sections.drive || "none", admin: atLeast(p.sections.settings, "edit"), stored: stored?.value || null };
 }
 
-// الإعداد الفعلي: مفاتيح البيئة + الحساب المربوط (رمزه المشفّر والمجلد الرئيسي)
-function loadCfg(stored) {
-  const cfg = driveConfig();
-  if (cfg?.mode === "oauth" && stored) {
-    if (!cfg.refreshToken && stored.enc) { try { cfg.refreshToken = unseal(cfg, stored.enc); } catch {} }
-    if (!cfg.root && stored.root) cfg.root = stored.root;
-  }
-  return cfg;
-}
+// الإعداد الفعلي: مفاتيح البيئة + الحساب المربوط
+const loadCfg = (stored) => loadDriveCfg(stored);
 
 // ---------- فهرس الأرشيف ----------
 // الكتابة في file_index لملفات Drive من الخادم فقط (مفتاح service role) بعد التحقق من الملف عبر Drive API.
@@ -70,7 +64,7 @@ async function indexContext(sb) {
 // يسجّل ملف Drive في الفهرس + سجل الأنشطة. يرجع { indexed, archive_code } ولا يرمي خطأ أبداً.
 async function recordDriveFile(cfg, auth, id) {
   const svc = serviceDb();
-  if (!svc) return { indexed: false, reason: "SUPABASE_SERVICE_ROLE_KEY غير مضبوط — لم يُسجَّل الملف في فهرس الأرشيف." };
+  if (!svc) return { indexed: false, reason: SERVICE_KEY_MISSING.drive };
   const f = await fileMeta(cfg, id);
   if (f.mimeType === FOLDER_MIME) return { indexed: false, reason: "مجلد" };
   const trail = await trailOf(cfg, (f.parents || [])[0]); // يرفض أي ملف خارج المجلد الرئيسي
@@ -96,7 +90,7 @@ async function recordDriveFile(cfg, auth, id) {
 // عند نقل ملف/مجلد لسلة Drive: الصفوف المطابقة في الفهرس تصير «محذوف» (بدون حذف الصف)
 async function markDriveDeleted(auth, { id, folderPath }) {
   const svc = serviceDb();
-  if (!svc) return;
+  if (!svc) return SERVICE_KEY_MISSING.driveTrash;
   const by = auth.user?.name || "";
   const now = new Date().toISOString();
   let q = svc.from("file_index").select("*").eq("source", "drive").eq("status", "active");
@@ -203,8 +197,8 @@ export async function POST(req) {
         if (meta.mimeType === FOLDER_MIME) folderPath = drivePathText(auth.stored?.root_name || "", await trailOf(cfg, id));
       } catch {}
       await trash(cfg, id);
-      await markDriveDeleted(auth, { id, folderPath }).catch(() => {});
-      return Response.json({ ok: true });
+      const index_warning = await markDriveDeleted(auth, { id, folderPath }).catch((e) => `تعذّر تحديث فهرس الأرشيف: ${e?.message || e}`);
+      return Response.json({ ok: true, ...(index_warning ? { index_warning } : {}) });
     }
   } catch (e) {
     return fail(e?.message || "خطأ في Google Drive.", e?.status && e.status < 600 ? e.status : 500);

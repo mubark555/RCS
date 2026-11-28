@@ -322,6 +322,14 @@ create table if not exists public.archive_counters (
   last int not null default 0
 );
 
+-- ما شوهد في كل تشغيل لمزامنة الفهرس (مؤقت — يُمسح بعد انتهاء التشغيل)
+create table if not exists public.archive_sync_seen (
+  run_id     text not null,
+  source     text not null,
+  source_ref text not null,
+  primary key (run_id, source, source_ref)
+);
+
 -- =====================================================================
 --  سياسات الوصول (RLS)
 --  الجداول مغلقة افتراضياً (RLS مفعّل). سياسات الوصول للأعضاء الفعّالين فقط
@@ -342,6 +350,7 @@ alter table public.activity enable row level security;
 alter table public.task_comments enable row level security;
 alter table public.file_index enable row level security;
 alter table public.archive_counters enable row level security;
+alter table public.archive_sync_seen enable row level security;
 
 -- =====================================================================
 --  التخزين (Storage): أنشئ bucket باسم archive

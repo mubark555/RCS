@@ -11,7 +11,10 @@ begin;
 
 drop table if exists public.file_index cascade;       -- يحذف السياسة والـ trigger معه
 drop table if exists public.archive_counters cascade;
+drop table if exists public.archive_sync_seen cascade;
 
+drop function if exists public.file_index_mark_missing(text, text[], text);
+drop function if exists public.file_index_upsert_many(jsonb, text);
 drop function if exists public.file_index_upsert_many(jsonb);
 drop function if exists public.file_index_upsert(jsonb);
 drop function if exists public.can_write_index(text, text, text);

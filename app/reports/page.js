@@ -160,9 +160,8 @@ export default function ReportsPage() {
 
   async function exportExcel() {
     if (!r) return;
-    const XLSX = await import("xlsx");
-    const wb = XLSX.utils.book_new();
-    const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ "—": "لا بيانات" }]), name);
+    const sheets = [];
+    const add = (name, rows) => sheets.push({ name, rows });
     const summary = [
       { البند: "الفترة", القيمة: period.label },
       { البند: "المشروع", القيمة: fProject || "كل المشاريع" },
@@ -188,7 +187,8 @@ export default function ReportsPage() {
       ...r.waitingSeem.map((t) => ({ النوع: "إجراء معلّق", البند: t.task, المشروع: t.project, "مطلوب من": t.waiting_on, السبب: t.blocker || "" })),
     ]);
     add("حسب المشروع", r.perProject.map((x) => ({ المشروع: x.name, "الإنجاز %": x.progress, "معتمد خلال الفترة": x.done, المتأخر: x.late, "بانتظار سيم": x.pending })));
-    XLSX.writeFile(wb, `تقرير-${TYPES[type]}-${period.label}.xlsx`);
+    const { downloadSheets } = await import("@/lib/sheetExport.mjs");
+    await downloadSheets(`تقرير-${TYPES[type]}-${period.label}.xlsx`, sheets);
   }
 
   if (!r) return <div className="empty">جاري التحميل…</div>;

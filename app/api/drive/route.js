@@ -2,6 +2,7 @@
 // الحماية: جلسة دخول صالحة لمستخدم نشط، وصلاحيته على قسم «Google Drive» (اطلاع/تعديل)
 // تُحسب من مصفوفة الصلاحيات نفسها المستخدمة في الواجهة. الربط وإلغاؤه لمن يملك تعديل «تخصيص النظام».
 
+import { SERVICE_KEY_MISSING } from "@/lib/archiveSync.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { isActiveUserEmail } from "@/lib/notifyGuard.mjs";
 import { resolvePerms, atLeast } from "@/lib/permissions";
@@ -12,7 +13,6 @@ import {
 } from "@/lib/googleDrive.mjs";
 import { driveEntry, drivePathText, ARCHIVE_FOLDER } from "@/lib/driveIndex.mjs";
 import { activityLabel } from "@/lib/fileIndexEntries.mjs";
-import { SERVICE_KEY_MISSING } from "@/lib/archiveSync.mjs";
 
 export const runtime = "nodejs";
 const STORE_KEY = "drive_oauth"; // { enc, email, root, root_name, connected_at, by } — رمز التحديث مشفّر
@@ -66,6 +66,7 @@ async function indexContext(sb) {
 }
 
 // يسجّل ملف Drive في الفهرس + سجل الأنشطة. يرجع { indexed, archive_code } ولا يرمي خطأ أبداً.
+// ملفات Drive تُكتب في الفهرس من الخادم فقط (مفتاح الخدمة) — لا يملك المتصفح تعديل صفوف Drive
 async function recordDriveFile(cfg, auth, id) {
   const svc = serviceDb();
   if (!svc) return { indexed: false, reason: SERVICE_KEY_MISSING.drive };

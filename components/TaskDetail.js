@@ -518,7 +518,7 @@ export default function TaskDetail({ task, onClose, onEdit, onDelete, onUpdate, 
             ) : (
               files.map((f) => (
                 <div className="file-line" key={f.id}>
-                  <span style={{ color: "var(--muted)", display: "inline-flex" }}><Icon name={f.kind === "link" ? "link" : "file"} size={15} /></span>
+                  <span style={{ color: "var(--muted)", display: "inline-flex" }}><Icon name={f.kind === "link" ? "link" : f.kind === "drive" ? "folder" : "file"} size={15} /></span>
                   <span style={{ flex: 1, minWidth: 0 }}>{f.name}</span>
                   {f.category && <span className="pill">{f.category}</span>}
                 </div>

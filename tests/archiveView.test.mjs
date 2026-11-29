@@ -62,7 +62,7 @@ const CAM = "seem / ZL Tours / 05-Raw Videos / ";
 const camRows = () => [
   ["1", "C3907.MP4", "لقطات جولة العلا"], ["2", "C3907M01.XML", ""], ["3", "C3908.MP4", ""], ["4", "C3908M01.XML", ""],
   ["5", "C39071.XML", ""], ["6", "notes.xml", ""], ["7", "C3907.THM", ""],
-].map(([id, name, title]) => ({ id, name, title, drive_path: CAM + name, source: "drive", project: "ZL.Tours", status: "active", category: "تسجيلات", uploaded_by_name: "x" }));
+].map(([id, name, title]) => ({ id, name, title, drive_path: CAM + name, source: "drive", project: "ZL.Tours", status: "active", category: "تسجيلات", uploaded_by_name: "x", uploaded_at: "2026-11-29T08:00:00Z" }));
 
 test("الملفات المرافقة تُربط بالفيديو في نفس المجلد وتأخذ اسمه الواضح", () => {
   const m = companionMap(camRows());
@@ -76,15 +76,21 @@ test("الملفات المرافقة تُربط بالفيديو في نفس ا
   assert.equal(companionMap(other).size, 0);
   const a = annotateRows(camRows());
   assert.equal(a[1].display_title, "لقطات جولة العلا");
+  assert.equal(a[1].title_kind, "named");
   assert.equal(a[1].companion_of.name, "C3907.MP4");
-  assert.equal(a[3].display_title, "");
+  // بلا اسم: الاسم التلقائي، والمرافق يأخذ اسم الفيديو التلقائي نفسه
+  assert.match(a[2].display_title, /^ZL\.Tours · فيديو خام · 29 نوفمبر 2026 · 3908$/);
+  assert.equal(a[2].title_kind, "auto");
+  assert.equal(a[3].display_title, a[2].display_title);
 });
 
-test("فلتر «بدون اسم»، والمرافقة مخفية افتراضياً، والبحث بالاسم الواضح", () => {
+test("فلتر «اسم تلقائي / مسمّى»، والمرافقة مخفية افتراضياً، والبحث بالاسم الواضح", () => {
   const a = annotateRows(camRows());
   const names = (f) => filterIndexRows(a, { ...EMPTY_FILTERS, ...f }).map((r) => r.name);
   assert.deepEqual(names({}), ["C3907.MP4", "C3908.MP4", "C39071.XML", "notes.xml"]);
-  assert.deepEqual(names({ untitled: true }), ["C3908.MP4", "C39071.XML", "notes.xml"]);
+  assert.deepEqual(names({ naming: "auto" }), ["C3908.MP4", "C39071.XML", "notes.xml"]);
+  assert.deepEqual(names({ naming: "named" }), ["C3907.MP4"]);
+  assert.deepEqual(names({ q: "فيديو خام" }), ["C3908.MP4", "C39071.XML", "notes.xml"]); // البحث يشمل الاسم التلقائي
   assert.equal(names({ companions: true }).length, 7);
   assert.deepEqual(names({ q: "جولة" }), ["C3907.MP4"]);
   assert.deepEqual(names({ q: "جولة", companions: true }), ["C3907.MP4", "C3907M01.XML", "C3907.THM"]);
@@ -92,4 +98,16 @@ test("فلتر «بدون اسم»، والمرافقة مخفية افتراض�
   const st = indexStats(a);
   assert.equal(st.untitled, 3);
   assert.equal(st.companions, 3);
+});
+
+test("الاسم التلقائي: المشروع · نوع المحتوى من المجلد · التاريخ · الرقم", async () => {
+  const { autoTitle, folderLabel, fileNumber } = await import("../lib/autoTitle.mjs");
+  const r = { project: "ZL Tours", name: "C3907.MP4", drive_path: "seem / ZL Tours / 05-Raw Videos / C3907.MP4", uploaded_at: "2026-12-05T08:00:00Z", captured_at: "2026-11-29T08:00:00Z" };
+  assert.equal(autoTitle(r), "ZL Tours · فيديو خام · 29 نوفمبر 2026 · 3907"); // تاريخ التصوير يغلب تاريخ الرفع
+  assert.equal(autoTitle({ ...r, captured_at: null }), "ZL Tours · فيديو خام · 5 ديسمبر 2026 · 3907");
+  for (const [n, want] of [["05-Raw Videos", "فيديو خام"], ["02 - Final Videos", "فيديو نهائي"], ["03_Photos", "صور"], ["01-Logo", "شعار"],
+    ["Drone Shots", "تصوير درون"], ["04-Edited Reels", "ريلز مونتاج"], ["07-تصاميم السوشال", "تصاميم السوشال"], ["Alula", "Alula"]]) assert.equal(folderLabel(n), want, n);
+  // بلا مجلد دال (تحت المشروع مباشرة): من نوع الملف، والرقم من رقم الأرشفة إن لم يكن في الاسم
+  assert.equal(autoTitle({ project: "Homera", name: "logo.png", drive_path: "seem / Homera / logo.png", uploaded_at: "2026-01-05T08:00:00Z", archive_code: "GCC-HOM-DSN-2026-0042" }), "Homera · صورة · 5 يناير 2026 · 0042");
+  assert.equal(fileNumber("IMG_20261129_0042.JPG"), "0042");
 });

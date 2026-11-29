@@ -95,3 +95,10 @@ test("أقرب مجلد تصنيف للملف يغلب، ثم نوع الملف�
   // لا استنتاج: لا مفتاح category (لا يمسح تصنيفاً موجوداً في الفهرس)
   assert.ok(!("category" in driveEntry({ id: "3", name: "x.zip", mimeType: "application/zip" }, { trail: [H], ...ctx })));
 });
+
+test("تاريخ التصوير: EXIF للصور، وإلا آخر تعديل الأقدم من الرفع، وإلا لا شيء", async () => {
+  const { capturedAt } = await import("../lib/driveIndex.mjs");
+  assert.equal(capturedAt({ imageMediaMetadata: { time: "2026:11:29 10:12:00" } }), "2026-11-29T07:12:00.000Z");
+  assert.equal(capturedAt({ createdTime: "2026-12-05T08:00:00Z", modifiedTime: "2026-11-29T06:00:00Z" }), "2026-11-29T06:00:00.000Z");
+  assert.equal(capturedAt({ createdTime: "2026-12-05T08:00:00Z", modifiedTime: "2026-12-06T06:00:00Z" }), "");
+});

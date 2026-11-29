@@ -129,14 +129,14 @@ test("ملف اختفى من Drive يصير «محذوف» (بمفتاح الخ�
   assert.equal(db.index.get("drive|d2").status, "active");
 });
 
-test("بدون مفتاح الخدمة: المزامنة تعمل بجلسة المدير، بلا p_run، ولا تكشف حذف Drive (مع رسالة واضحة)", async () => {
+test("بدون مفتاح الخدمة: قاعدة البيانات تتعبّأ بجلسة المدير، و Drive يُتخطّى برسالة واضحة (صفوفه من الخادم فقط)", async () => {
   const db = fakeDb({ tracksRuns: false, backfill: BACKFILL });
-  await run(newRun(), db, fakeDrive(TREE));
-  const r = await run(newRun(), db, fakeDrive({ ...TREE, HD: TREE.HD.slice(1) }));
-  assert.ok(db.runs.every((x) => x === null), "لا يُرسل p_run بجلسة المستخدم");
-  assert.equal(db.index.get("drive|d1").status, "active");
-  assert.equal(r.stats.deleted, 1); // من قاعدة البيانات فقط
-  assert.match(summarize(r).drive_gone_skipped, /SUPABASE_SERVICE_ROLE_KEY/);
+  const r = await run(newRun(), db, fakeDrive(TREE));
+  assert.equal(db.runs.length, 0, "لا كتابة لصفوف Drive من جلسة المستخدم");
+  assert.equal([...db.index.values()].filter((x) => x.source === "drive").length, 0);
+  assert.equal(r.stats.inserted, 17);
+  assert.match(r.drive_skipped, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(summaryLabel(summarize(r)), /تخطّي Drive/);
 });
 
 test("لا نعلّم «محذوف» في Drive إذا لم يكتمل مسحه (غير مربوط أو أخطاء)", async () => {

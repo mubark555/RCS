@@ -86,15 +86,15 @@ test("المصنّف: 6 شيتات RTL، صف عناوين مثبت، autofilter
   assert.equal(main.views[0].ySplit, 1);
   assert.ok(main.autoFilter, "autofilter");
   const headers = main.getRow(1).values.slice(1);
-  assert.deepEqual(headers, ["م", "رقم الأرشفة", "الاسم الواضح", "اسم الملف", "الامتداد", "الحجم", "الحجم (بايت)", "المشروع", "التصنيف", "المصدر",
+  assert.deepEqual(headers, ["م", "رقم الأرشفة", "الاسم الواضح", "نوع الاسم", "اسم الملف", "الامتداد", "الحجم", "الحجم (بايت)", "المشروع", "التصنيف", "المصدر",
     "المهمة المرتبطة", "رفعه", "الدور", "تاريخ الرفع", "مسار Drive", "رابط الفتح", "السرية", "الحالة", "ملاحظات"]);
-  assert.equal(main.getColumn(7).hidden, true);
+  assert.equal(main.getColumn(8).hidden, true);
   assert.equal(main.rowCount, rows.length + 1);
   const r2 = main.getRow(2);
-  assert.ok(r2.getCell(14).value instanceof Date, "تاريخ الرفع Date");
-  assert.equal(r2.getCell(14).numFmt, "dd/mm/yyyy hh:mm");
-  assert.match(r2.getCell(16).value.hyperlink, /^https:\/\/pm\.vuletmedia\.com\/archive\?file=/);
-  assert.equal(r2.getCell(16).value.text, "فتح");
+  assert.ok(r2.getCell(15).value instanceof Date, "تاريخ الرفع Date");
+  assert.equal(r2.getCell(15).numFmt, "dd/mm/yyyy hh:mm");
+  assert.match(r2.getCell(17).value.hyperlink, /^https:\/\/pm\.vuletmedia\.com\/archive\?file=/);
+  assert.equal(r2.getCell(17).value.text, "فتح");
   assert.equal(main.getRow(1).getCell(1).fill.fgColor.argb, "FF3F8E7F"); // لون الهوية الممرَّر
   assert.equal(main.getRow(1).getCell(1).font.name, "Cairo");
   const delRow = [...Array(rows.length).keys()].map((i) => main.getRow(i + 2)).find((r) => r.getCell(2).value === "GCC-ZLT-CON-2026-0004");

@@ -255,5 +255,6 @@ alter table public.file_index drop column if exists category_manual;
 drop function if exists public.file_index_set_title(text, text);
 drop index if exists public.file_index_untitled_idx;
 alter table public.file_index drop column if exists title;
+alter table public.file_index drop column if exists captured_at;
 
 commit;

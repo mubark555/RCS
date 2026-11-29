@@ -209,7 +209,6 @@ function SyncPanel() {
               {last.total_active != null && <span>المجموع الفعّال في الفهرس: <b>{Number(last.total_active).toLocaleString("en-US")}</b></span>}
             </div>
           )}
-          {last.drive_gone_skipped && <div className="muted" style={{ fontSize: 12 }}>{last.drive_gone_skipped}</div>}
           {last.drive_new?.length > 0 && (
             <details>
               <summary style={{ cursor: "pointer", fontSize: 12.5 }}>ملفات Drive جديدة ما كانت مسجّلة في الفهرس ({last.drive_new.length})</summary>

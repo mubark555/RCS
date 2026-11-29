@@ -85,7 +85,7 @@ returns boolean language sql stable security definer set search_path = public as
       when 'finance'         then public.perm_level('finance') >= 2
       when 'task_comment'    then true
       when 'chat'            then public.perm_level('chat') >= 2
-      when 'drive'           then public.perm_level('drive') >= 2
+      when 'drive'           then false  -- ملفات Drive: من الخادم (مفتاح الخدمة) أو من داخل قاعدة البيانات فقط
       when 'meeting'         then public.perm_level('meetings') >= 2
       when 'task_link'       then public.perm_level('tasks') >= 2
       else false
@@ -482,6 +482,8 @@ alter table public.file_index add column if not exists category_manual boolean n
 -- الاسم الواضح (title): اسم مفهوم للملف (مثل «لقطات جولة العلا — اليوم الأول» بدل C3907.MP4).
 -- لا يغيّر اسم الملف في Drive ولا في التخزين، ولا رقم الأرشفة.
 alter table public.file_index add column if not exists title text not null default '';
+-- تاريخ التصوير/الإنشاء الأصلي للملف (من Drive: بيانات الصورة، أو آخر تعديل محفوظ من الجهاز قبل الرفع) — للاسم التلقائي
+alter table public.file_index add column if not exists captured_at timestamptz;
 create index if not exists file_index_untitled_idx on public.file_index ((title = '')) where status = 'active';
 
 create or replace function public.file_index_upsert(p jsonb)
@@ -553,7 +555,7 @@ begin
         drive_path = v_new.drive_path, url = v_new.url, project = v_new.project, category = v_new.category,
         task_id = v_new.task_id, task_title = v_new.task_title,
         uploaded_by_name = v_new.uploaded_by_name, uploaded_by_email = v_new.uploaded_by_email,
-        uploaded_by_role = v_new.uploaded_by_role, uploaded_at = v_new.uploaded_at,
+        uploaded_by_role = v_new.uploaded_by_role, uploaded_at = v_new.uploaded_at, captured_at = v_new.captured_at,
         confidentiality = v_new.confidentiality, status = v_new.status,
         deleted_at = v_new.deleted_at, deleted_by = v_new.deleted_by,
         checksum = v_new.checksum, note = v_new.note
@@ -587,7 +589,7 @@ begin
       insert into public.file_index (
         name, ext, mime, size, source, source_ref, storage, storage_path, drive_file_id, drive_path, url,
         project, category, task_id, task_title, uploaded_by_name, uploaded_by_email, uploaded_by_role,
-        uploaded_at, confidentiality, status, deleted_at, deleted_by, checksum, note)
+        uploaded_at, confidentiality, status, deleted_at, deleted_by, checksum, note, captured_at)
       values (
         coalesce(v_new.name, ''), coalesce(v_new.ext, ''), coalesce(v_new.mime, ''), coalesce(v_new.size, 0),
         v_src, v_ref, coalesce(v_new.storage, 'supabase'), coalesce(v_new.storage_path, ''),
@@ -596,7 +598,7 @@ begin
         coalesce(v_new.task_title, ''), coalesce(v_new.uploaded_by_name, ''), coalesce(v_new.uploaded_by_email, ''),
         coalesce(v_new.uploaded_by_role, ''), coalesce(v_new.uploaded_at, now()), v_conf,
         coalesce(v_new.status, 'active'), v_new.deleted_at, coalesce(v_new.deleted_by, ''),
-        coalesce(v_new.checksum, ''), coalesce(v_new.note, ''))
+        coalesce(v_new.checksum, ''), coalesce(v_new.note, ''), v_new.captured_at)
       returning * into v_new;
       return to_jsonb(v_new) || jsonb_build_object('_inserted', true, '_changed', true);
     exception when unique_violation then
@@ -640,28 +642,35 @@ begin
   return jsonb_build_object('updated', v_n, 'skipped', v_skip);
 end $$;
 
+-- الاسم الواضح: دالة security definer تعدّل عمود title فقط (لا تفتح أي تعديل آخر على الفهرس)،
+-- وتسجّل من عدّل ومتى في سجل الأنشطة. فارغ = يرجع للاسم التلقائي المقترح.
 create or replace function public.file_index_set_title(p_id text, p_title text)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 declare
   r      public.file_index;
   v_t    text := left(regexp_replace(trim(coalesce(p_title, '')), '\s+', ' ', 'g'), 200);
+  v_scope text;
 begin
   select * into r from public.file_index where id::text = p_id for update;
   if not found then raise exception 'الملف غير موجود في الفهرس'; end if;
+  -- أعضاء الفريق (لا العميل) في مشاريعهم — يكفي «اطلاع» على الأرشيف. تعدّل عمود الاسم الواضح فقط.
   if not public.is_service_call() then
-    if not (public.is_member() and (public.perm_level('archive') >= 2 or public.perm_level('projects') >= 2)) then
-      raise exception 'التسمية لمن يملك تعديل «فهرس الأرشيف» أو «المشاريع»' using errcode = '42501';
+    if not public.is_member() or public.my_role() = 'client' or public.perm_level('archive') < 1 then
+      raise exception 'تسمية الملفات لأعضاء الفريق فقط' using errcode = '42501';
     end if;
-    if (r.confidentiality = 'finance' and public.perm_level('finance') < 2)
-       or (public.client_limited() and not (coalesce(r.project, '') = any(public.my_projects()))) then
-      raise exception 'لا تملك صلاحية على هذا الملف' using errcode = '42501';
+    select coalesce(nullif(s.value -> public.my_user_id() ->> 'scope', ''), case when public.my_role() = 'manager' then 'all' else 'own' end)
+      into v_scope from public.app_settings s where s.key = 'permissions';
+    v_scope := coalesce(v_scope, case when public.my_role() = 'manager' then 'all' else 'own' end);
+    if (v_scope <> 'all' and not (coalesce(r.project, '') <> '' and r.project = any(public.my_projects())))
+       or (r.confidentiality = 'finance' and public.perm_level('finance') < 1) then
+      raise exception 'تسمية ملفات مشاريعك فقط' using errcode = '42501';
     end if;
   end if;
   if r.title is distinct from v_t then
     update public.file_index set title = v_t where id = r.id returning * into r;
     insert into public.activity (actor, action, entity, label, entity_id, project)
     values (coalesce(nullif(public.file_index_me(), ''), 'غير معروف'), 'update', 'ملف',
-            format('%s — %s', r.archive_code, case when v_t = '' then 'حذف الاسم الواضح' else 'الاسم الواضح: ' || v_t end),
+            format('%s — %s', r.archive_code, case when v_t = '' then 'إرجاع الاسم التلقائي' else 'الاسم الواضح: ' || v_t end),
             r.id::text, coalesce(r.project, ''));
   end if;
   return jsonb_build_object('id', r.id, 'title', r.title, 'archive_code', r.archive_code);

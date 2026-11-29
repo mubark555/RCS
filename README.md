@@ -60,6 +60,9 @@
 - `supabase/migrations/2026-10-batch5.sql` — تصنيف الحضور في الاجتماعات (إلزامي/أساسي/اختياري) + المنظّم + الهدف، والأسماء البديلة للمستخدمين.
 - `supabase/migrations/2026-11-exceptional-approval.sql` — الموافقة الاستثنائية لأمل فضل وحسن حمدي (تخطي جميع الاعتمادات إلى الموافقة النهائية).
 - `supabase/migrations/2026-11-daily-attendance.sql` — جدول جلسات الدخول للحضور التلقائي اليومي (9:00 ص) لفاطمة السيد ولجين احمد ونورة احمد ووجد جندلي وأمل فضل وحسن حمدي — يحتاج في Vercel: `CRON_SECRET` و `SUPABASE_SERVICE_ROLE_KEY`.
+- `supabase/migrations/2026-11-29-security-hardening.sql` — تصحيحات حماية: لا قراءة مفتوحة لجلسات الدخول، صاحب الرسالة يحذف رسالته، إغلاق النسخ الاحتياطية اليدوية. شغّله بعد `2026-11-role-permissions.sql`.
+
+> **قاعدة قائمة لم تُشغَّل فيها ملفات الحماية بعد؟** اتبع الترتيب واستعلامات التحقق والتراجع في `supabase/SECURITY-RUNBOOK.md` (مجرّب على نسخة مطابقة للإنتاج). الأهم: `2026-11-security.sql` **أولاً**.
 - `supabase/migrations/2026-11-28-file-index.sql` — فهرس وأرشفة الملفات (انظر قسم «فهرس الأرشيف» أدناه). شغّله **بعد** `2026-11-role-permissions.sql`.
 
 ### الترتيب الصحيح لكل ملفات الترحيل (تركيب جديد من الصفر)
@@ -72,10 +75,10 @@
 4. `2026-11-recurrence-recall.sql`
 5. `2026-11-security.sql` (**أولاً** قبل بقية ملفات 2026-11) ← `2026-11-activity.sql` ← `2026-11-daily-attendance.sql` ← `2026-11-meeting-reminders.sql` ← `2026-11-role-permissions.sql`
 6. `2026-11-exceptional-approval.sql` (بعد ملفات الحماية)
-7. `2026-11-29-security-hardening.sql` (من PR #47)
+7. `2026-11-29-security-hardening.sql`
 8. `2026-11-28-file-index.sql`
 
-لقاعدة قائمة لم تُشغَّل فيها ملفات الحماية بعد: اتبع `supabase/SECURITY-RUNBOOK.md` (PR #47).
+لقاعدة قائمة لم تُشغَّل فيها ملفات الحماية بعد: اتبع `supabase/SECURITY-RUNBOOK.md`.
 
 (كل الملفات داخل `supabase/migrations/` وآمنة للتكرار. في قاعدة قائمة شغّل فقط ما لم يُشغَّل بعد، بنفس الترتيب.)
 

@@ -3,7 +3,7 @@
 > **الوضع قبل التشغيل:** كل الجداول الـ 13 عليها سياسة `xxx_all` مفتوحة (`USING true` لـ `public`)، والتخزين عليه `archive_all`.
 > أي شخص يملك المفتاح العام (موجود في كود الموقع) يقرأ ويكتب كل شيء: بريد المستخدمين، الفواتير، الإعدادات، قائمة الملفات.
 
-هذا الدليل مجرَّب كاملاً على نسخة محلية مطابقة لوضع الإنتاج (نفس السياسات، 9 مدراء + 5 أعضاء، 21 حساب auth منها 7 بلا صف في `users`، و `projects_backup_0927`):
+هذا الدليل مجرَّب كاملاً على نسخة محلية مطابقة لوضع الإنتاج (نفس السياسات، 9 مدراء + 5 أعضاء، 21 حساب auth منها 7 بلا صف في `users`، وجداول نسخ احتياطية يدوية مثل `projects_backup_0927`):
 بعد التشغيل لا يبقى مفتوحاً إلا قراءة `branding` (لشاشة الدخول)، والمدير والعضو يستخدمان النظام طبيعياً، والحسابات السبعة بلا مستخدم لا تصل لأي بيانات.
 
 ## قبل البدء
@@ -23,7 +23,7 @@
 | 4 | `migrations/2026-11-meeting-reminders.sql` | أعمدة بريد الاجتماعات ودالة حجز التذكير |
 | 5 | `migrations/2026-11-role-permissions.sql` | الصلاحيات التفصيلية لكل دور (مطابقة لمصفوفة الواجهة) |
 | 6 | `migrations/2026-11-exceptional-approval.sql` | الموافقة الاستثنائية (أمل فضل / حسن حمدي) |
-| 7 | `migrations/2026-11-29-security-hardening.sql` | تصحيحات: لا قراءة مفتوحة لجلسات الدخول، صاحب الرسالة يحذفها، إغلاق `projects_backup_0927` |
+| 7 | `migrations/2026-11-29-security-hardening.sql` | تصحيحات: لا قراءة مفتوحة لجلسات الدخول، صاحب الرسالة يحذفها، إغلاق جداول النسخ الاحتياطية `*_backup_*` |
 | 8 | `migrations/2026-11-28-file-index.sql` | فهرس الأرشيف (من PR #45 — اختياري الآن، آمن قبل نشر كوده) |
 
 > **لماذا هذا الترتيب؟** النسخة القديمة من `daily-attendance.sql` كانت تُنشئ `user_sessions_open_read` مفتوحة للجميع إن شُغّلت قبل `security.sql`، ولا يحذفها أي ملف بعدها.
@@ -46,11 +46,16 @@ select
   (select count(*) from pg_policies where schemaname in ('public','storage') and policyname like '%\_all') as open_all_policies,   -- المتوقع 0
   (select count(*) from pg_policies where schemaname='public' and policyname like '%\_members') as members_policies,             -- المتوقع 13
   (select count(*) from pg_policies where schemaname='storage' and policyname='archive_members') as storage_members,             -- المتوقع 1
-  (select count(*) from information_schema.role_table_grants where grantee='anon' and table_schema='public' and table_name <> 'app_settings') as anon_grants_except_settings, -- المتوقع 0 (عدا projects_backup_0927 — تُغلق في الخطوة 7)
+  (select count(*) from information_schema.role_table_grants where grantee='anon' and table_schema='public' and table_name <> 'app_settings') as anon_grants_except_settings, -- المتوقع 0، عدا 7 لكل جدول *_backup_* (تُغلق في الخطوة 7)
   (select public from storage.buckets where id='archive') as archive_public,                                                     -- المتوقع false
   to_regprocedure('public.is_member()') is not null as has_is_member;                                                           -- المتوقع true
 ```
-المتوقع: `0 | 13 | 1 | 7 | false | true` — (الـ 7 هي صلاحيات `anon` على `projects_backup_0927`، تُغلق في الخطوة 7؛ الجدول عليه RLS بلا سياسات فلا يُقرأ أصلاً).
+المتوقع: `0 | 13 | 1 | 7×(عدد جداول *_backup_*) | false | true` — الصلاحيات المتبقية لـ `anon` هي على جداول النسخ الاحتياطية اليدوية (7 لكل جدول: في الإنتاج 14 = `projects_backup_0927` + `tasks_backup_0927`)، وتُغلق في الخطوة 7.
+لمعرفتها قبل الخطوة 7:
+```sql
+select table_name, count(*) from information_schema.role_table_grants
+where grantee = 'anon' and table_schema = 'public' and table_name <> 'app_settings' group by 1;
+```
 
 **التراجع:** `migrations/2026-11-security-rollback.sql` — ⚠️ يعيد قاعدة البيانات مفتوحة كما كانت. للطوارئ فقط (مثلاً: لا أحد يستطيع الدخول).
 
@@ -133,10 +138,12 @@ drop function if exists public.is_exceptional_approver();
 select
   (select count(*) from pg_policies where schemaname in ('public','storage') and (qual='true' or roles && array['public','anon']::name[]) and policyname <> 'app_settings_branding_read') as open_policies, -- 0
   (select qual from pg_policies where tablename='chat_messages' and policyname='chat_messages_delete') as chat_delete_rule,   -- يحتوي my_names
-  has_table_privilege('anon','public.projects_backup_0927','SELECT') as backup_anon,                                         -- false
-  has_table_privilege('authenticated','public.projects_backup_0927','SELECT') as backup_auth;                                -- false
+  (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind = 'r' and c.relname like '%\_backup\_%'
+      and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'SELECT') or has_table_privilege('authenticated', c.oid, 'SELECT'))
+  ) as open_backup_tables;                                                                                                 -- 0
 ```
-المتوقع: `0 | (... my_names ...) | false | false`
+المتوقع: `0 | (... my_names ...) | 0`
 
 **التراجع:** `migrations/2026-11-29-security-hardening-rollback.sql` (يعيد الحذف للمدير فقط؛ لا يعيد السياسة المفتوحة).
 
@@ -175,4 +182,7 @@ where grantee='anon' and table_schema='public' group by 1;
 - **الحسابات السبعة بلا مستخدم في `auth.users`:** لا تصل لأي بيانات بعد التشغيل. يمكن حذفها من Authentication ← Users.
 - **إيقاف التسجيل المفتوح:** Authentication ← Providers/Sign In ← إيقاف «Allow new users to sign up» يمنع إنشاء حسابات جديدة بالاتصال المباشر (فحص البريد قبل إرسال الرمز في الواجهة فقط).
   ملاحظة: بعدها الموظف الجديد يُدعى من لوحة Supabase (Invite user) بدل أن يُنشأ حسابه تلقائياً عند أول دخول.
-- **`projects_backup_0927`:** بعد التأكد أنه لم يعد لازماً: `drop table public.projects_backup_0927;`
+- **جداول النسخ الاحتياطية (`projects_backup_0927`، `tasks_backup_0927`):** بعد التأكد أنها لم تعد لازمة:
+  `drop table public.projects_backup_0927; drop table public.tasks_backup_0927;`
+  أي نسخة احتياطية يدوية مستقبلاً: سمّها `<الجدول>_backup_<التاريخ>`، وأعد تشغيل `2026-11-29-security-hardening.sql` بعدها لتُغلق تلقائياً
+  (Supabase يمنح المفتاح العام كل الصلاحيات على أي جدول جديد في public)، أو انسخها في schema غير مكشوف بدل public.

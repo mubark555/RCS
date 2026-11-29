@@ -2,5 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "buildCommand": "next build",
-  "installCommand": "npm install"
+  "installCommand": "npm install",
+  "crons": [
+    { "path": "/api/keepalive", "schedule": "17 6 * * *" },
+    { "path": "/api/cron/daily-attendance", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/archive-monthly", "schedule": "40 21 * * *" }
+  ]
 }

@@ -36,11 +36,8 @@ export default function StatReport({ kind, d, onClose, onOpenTask, onNavigate })
   const body = useMemo(() => build(kind, d), [kind, d]);
 
   async function exportExcel() {
-    const XLSX = await import("xlsx");
-    const wb = XLSX.utils.book_new();
-    const rows = body.rows.length ? body.rows : [{ "—": "لا بيانات" }];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "التفاصيل");
-    XLSX.writeFile(wb, `${m.title}.xlsx`);
+    const { downloadSheets } = await import("@/lib/sheetExport.mjs");
+    await downloadSheets(`${m.title}.xlsx`, [{ name: "التفاصيل", rows: body.rows }]);
   }
 
   return (

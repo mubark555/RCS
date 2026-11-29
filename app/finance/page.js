@@ -126,17 +126,14 @@ export default function FinancePage() {
 
   async function exportExcel() {
     if (!rows) return;
-    const XLSX = await import("xlsx");
     const data = rows.map((r) => ({
       "رقم الفاتورة": r.number, "المُصدِر": r.provider || FINANCE_PROVIDER, "الجهة الدافعة": r.payer || FINANCE_PAYER,
       "المشروع": r.project || "عام", "المبلغ": r.amount, "المدفوع": r.paid, "المتبقّي": r.outstanding,
       "العملة": r.currency || CURRENCY, "تاريخ الإصدار": r.issue_date || "", "الاستحقاق": r.due_date || "",
       "الحالة": r.st.label, "ملاحظات": r.note || "",
     }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "الفواتير");
-    XLSX.writeFile(wb, "فواتير-سيم-برايم.xlsx");
+    const { downloadSheets } = await import("@/lib/sheetExport.mjs");
+    await downloadSheets("فواتير-سيم-برايم.xlsx", [{ name: "الفواتير", rows: data }]);
   }
 
   if (ready && !canFinance) {

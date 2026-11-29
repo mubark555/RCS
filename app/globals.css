@@ -3826,3 +3826,11 @@ tbody tr:last-child td {
 .chat-jump + .x {
   margin-inline-start: 0 !important;
 }
+
+/* ===== الفريق: حسابات الدخول ===== */
+.tm-noauth { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #fbf0de; color: #a86d17; }
+.tm-ib.warn { color: #b45309; border-color: #f2dcb4; background: #fbf0de; }
+.tm-authnote { display: flex; align-items: center; gap: 10px; border-radius: 12px; padding: 10px 14px; font-size: 13px; margin-bottom: 12px; line-height: 1.7; }
+.tm-authnote.ok { background: var(--teal-soft); color: var(--teal); }
+.tm-authnote.warn { background: #fbf0de; color: #8a5a12; }
+.tm-authnote svg { flex: none; }

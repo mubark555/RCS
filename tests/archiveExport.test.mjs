@@ -69,7 +69,7 @@ test("نموذج التصدير: الفهرس الرئيسي والملخص وح
   // تكرارات: نفس البصمة (a,b) + نفس الاسم والحجم (f,g)
   assert.deepEqual(q["تكرارات محتملة"].sort(), ["GCC-HOM-CON-2026-0006", "GCC-HOM-DSN-2026-0001", "GCC-HOM-DSN-2026-0002", "GCC-ZLT-CON-2026-0007"]);
   assert.ok(m.guide.projects.some((p) => p.name === "ZL.Tours" && p.code === "ZLT"));
-  assert.equal(m.guide.categories.length, 12);
+  assert.equal(m.guide.categories.length, 13); // + مستندات (DOC);
 });
 
 test("المصنّف: 6 شيتات RTL، صف عناوين مثبت، autofilter، تاريخ حقيقي، رابط قابل للضغط، عمود البايت مخفي", async () => {

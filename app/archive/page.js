@@ -8,10 +8,11 @@ import Modal from "@/components/Modal";
 import Icon from "@/components/Icon";
 import { SOURCES, CONFIDENTIALITY, STATUSES, UNKNOWN_UPLOADER } from "@/lib/archiveIndex.mjs";
 import { projectDriveTarget, uploadToProjectDrive } from "@/lib/driveUpload";
+import { INDEX_CATEGORIES } from "@/lib/driveIndex.mjs";
 import { driveReal } from "@/lib/driveClient";
 import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS } from "@/lib/archiveView.mjs";
 
-const CATEGORIES = ["عقود", "تصاميم", "عروض", "تقارير", "فواتير", "محاضر", "تسجيلات", "أخرى"];
+const CATEGORIES = INDEX_CATEGORIES;
 
 // «فهرس الأرشيف»: سجل موحّد لكل ملف في GCC (مهما كان مصدره) برقم أرشفة ثابت.
 // الرابط الدائم /archive?file=<id> يفتح الملف بعد التحقق من الدخول والصلاحية (يُستخدم في Excel).
@@ -27,11 +28,19 @@ export default function ArchivePage() {
   const [toast, setToast] = useState("");
   const [exporting, setExporting] = useState(false);
   const [linkState, setLinkState] = useState(null); // { status: 'loading'|'error'|'opening', row?, msg?, url? }
+  const [sel, setSel] = useState(() => new Set()); // معرّفات الصفوف المحددة للتعديل الجماعي
+  const [bulkCat, setBulkCat] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [countWarn, setCountWarn] = useState("");
 
   async function reload() {
     try {
-      setRows(await fileIndexStore.list());
+      const list = await fileIndexStore.list();
+      setRows(list);
       setLoadErr("");
+      // تحقق: كل الصفوف تحمّلت (لا حد 1000)
+      fileIndexStore.count().then((n) => setCountWarn(n > list.length
+        ? `تحمّل ${list.length.toLocaleString("en-US")} من ${n.toLocaleString("en-US")} ملف — حدّث الصفحة.` : "")).catch(() => {});
     } catch (e) {
       setRows([]);
       setLoadErr(/file_index|schema cache|does not exist/i.test(e?.message || "")
@@ -72,6 +81,33 @@ export default function ArchivePage() {
   const opts = useMemo(() => filterOptions(visible), [visible]);
   const set = (k) => (e) => { setF((s) => ({ ...s, [k]: e.target.value })); setLimit(PAGE); };
   const active = Object.keys(EMPTY_FILTERS).some((k) => f[k] !== EMPTY_FILTERS[k]);
+
+  // التعديل الجماعي للتصنيف: على الصفوف المحددة الظاهرة بالفلاتر الحالية فقط
+  const canBulk = canEdit;
+  const filteredIds = useMemo(() => new Set(filtered.map((r) => String(r.id))), [filtered]);
+  const selected = useMemo(() => [...sel].filter((id) => filteredIds.has(id)), [sel, filteredIds]);
+  const shownIds = filtered.slice(0, limit).map((r) => String(r.id));
+  const allShownSelected = shownIds.length > 0 && shownIds.every((id) => sel.has(id));
+  const toggle = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleShown = () => setSel((s) => { const n = new Set(s); shownIds.forEach((id) => (allShownSelected ? n.delete(id) : n.add(id))); return n; });
+
+  async function applyBulk() {
+    if (!bulkCat || !selected.length) return;
+    if (!confirm(`تغيير تصنيف ${selected.length.toLocaleString("en-US")} ملف إلى «${bulkCat}»؟\n\nأرقام الأرشفة لا تتغير، والمزامنة لن تعيد تصنيفها لاحقاً.`)) return;
+    setBulkBusy(true);
+    try {
+      const r = await fileIndexStore.setCategory(selected, bulkCat);
+      setToast(`تم تعديل تصنيف ${Number(r.updated || 0).toLocaleString("en-US")} ملف إلى «${bulkCat}»${r.skipped ? ` (تخطّي ${r.skipped} بلا صلاحية)` : ""}.`);
+      setSel(new Set()); setBulkCat("");
+      await reload();
+    } catch (e) {
+      setToast(/file_index_set_category/.test(e?.message || "")
+        ? "التعديل الجماعي يحتاج تشغيل supabase/migrations/2026-11-29-file-index-autofill.sql أولاً."
+        : `تعذّر التعديل: ${e?.message || e}`);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function open(row) {
     setBusyId(row.id);
@@ -200,6 +236,7 @@ export default function ArchivePage() {
       </div>
 
       {loadErr && <div className="aix-warn strong"><Icon name="alert" size={15} /> {loadErr}</div>}
+      {countWarn && <div className="aix-warn"><Icon name="alert" size={14} /> {countWarn}</div>}
       {!isCloud && canEdit && (
         <div className="aix-warn">الوضع المحلي التجريبي: الملفات والفهرس محفوظة داخل متصفحك فقط.</div>
       )}
@@ -244,6 +281,26 @@ export default function ArchivePage() {
         {active && <button className="btn sm ghost" onClick={() => { setF(EMPTY_FILTERS); setLimit(PAGE); }}>مسح الفلاتر</button>}
       </div>
 
+      {canBulk && selected.length > 0 && (
+        <div className="aix-bulk" role="region" aria-label="تعديل جماعي">
+          <b>محدد {selected.length.toLocaleString("en-US")} ملف</b>
+          {selected.length < filtered.length && (
+            <button className="btn sm ghost" onClick={() => setSel(new Set(filtered.map((r) => String(r.id))))}>
+              تحديد كل المطابقة للفلاتر ({filtered.length.toLocaleString("en-US")})
+            </button>
+          )}
+          <span className="aix-bulk-sp" />
+          <label className="aix-bulk-cat"><span>تغيير التصنيف إلى</span>
+            <select value={bulkCat} onChange={(e) => setBulkCat(e.target.value)}>
+              <option value="">اختر…</option>
+              {CATEGORIES.filter((c) => canFinance || c !== "فواتير").map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <button className="btn sm primary" disabled={!bulkCat || bulkBusy} onClick={applyBulk}>{bulkBusy ? "جارٍ التطبيق…" : "تطبيق"}</button>
+          <button className="btn sm ghost" onClick={() => setSel(new Set())}>إلغاء التحديد</button>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="empty">{visible.length ? "لا توجد ملفات تطابق الفلاتر." : "لا توجد ملفات في الفهرس بعد."}</div>
       ) : (
@@ -251,6 +308,7 @@ export default function ArchivePage() {
           <table className="aix-tbl">
             <thead>
               <tr>
+                {canBulk && <th className="aix-chk"><input type="checkbox" aria-label="تحديد المعروض" checked={allShownSelected} onChange={toggleShown} /></th>}
                 <th>رقم الأرشفة</th><th>الاسم</th><th>المشروع</th><th>التصنيف</th><th>المصدر</th><th>المهمة</th>
                 <th>رفعه</th><th>تاريخ الرفع</th><th>الحجم</th><th>السرية</th><th>الحالة</th><th aria-label="إجراءات" />
               </tr>
@@ -259,7 +317,8 @@ export default function ArchivePage() {
               {filtered.slice(0, limit).map((r) => {
                 const miss = missingFields(r);
                 return (
-                  <tr key={r.id} className={r.status === "deleted" ? "del" : ""}>
+                  <tr key={r.id} className={`${r.status === "deleted" ? "del" : ""}${sel.has(String(r.id)) ? " sel" : ""}`}>
+                    {canBulk && <td className="aix-chk"><input type="checkbox" aria-label={`تحديد ${r.archive_code}`} checked={sel.has(String(r.id))} onChange={() => toggle(String(r.id))} /></td>}
                     <td><code dir="ltr" className="aix-code-cell">{r.archive_code}</code></td>
                     <td className="aix-name">
                       <span title={r.name}>{r.name}</span>

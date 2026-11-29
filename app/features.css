@@ -950,3 +950,11 @@ th.pm-sticky { background: var(--surface-2); }
 .aix-dest svg { flex: none; margin-top: 3px; color: var(--primary); }
 .aix-bysrc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--text-2); }
 .aix-bysrc b { color: var(--text); }
+.aix-bulk { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; background: var(--surface); border: 1px solid var(--primary); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.08); font-size: 13px; }
+.aix-bulk-sp { flex: 1; }
+.aix-bulk-cat { display: inline-flex; align-items: center; gap: 6px; }
+.aix-bulk-cat select { min-width: 130px; }
+.aix-chk { width: 34px; text-align: center; }
+.aix-chk input { width: 16px; height: 16px; cursor: pointer; }
+.aix-tbl tr.sel td { background: color-mix(in srgb, var(--primary) 7%, transparent); }
+@media (max-width: 640px) { .aix-bulk-sp { display: none; } .aix-bulk { top: 4px; } }

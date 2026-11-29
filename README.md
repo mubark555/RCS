@@ -69,10 +69,13 @@
 1. `supabase/schema.sql`
 2. `2026-09-batch1.sql` ← `2026-09-batch2.sql` ← `2026-09-batch3.sql` ← `2026-10-batch4.sql`
 3. `2026-10-task-chat.sql` ← `2026-10-batch5.sql` ← `2026-10-chat.sql` ← `2026-10-notif-recipient.sql`
-4. `2026-11-daily-attendance.sql` ← `2026-11-recurrence-recall.sql`
-5. `2026-11-security.sql` ← `2026-11-activity.sql` ← `2026-11-meeting-reminders.sql` ← `2026-11-role-permissions.sql`
+4. `2026-11-recurrence-recall.sql`
+5. `2026-11-security.sql` (**أولاً** قبل بقية ملفات 2026-11) ← `2026-11-activity.sql` ← `2026-11-daily-attendance.sql` ← `2026-11-meeting-reminders.sql` ← `2026-11-role-permissions.sql`
 6. `2026-11-exceptional-approval.sql` (بعد ملفات الحماية)
-7. `2026-11-28-file-index.sql`
+7. `2026-11-29-security-hardening.sql` (من PR #47)
+8. `2026-11-28-file-index.sql`
+
+لقاعدة قائمة لم تُشغَّل فيها ملفات الحماية بعد: اتبع `supabase/SECURITY-RUNBOOK.md` (PR #47).
 
 (كل الملفات داخل `supabase/migrations/` وآمنة للتكرار. في قاعدة قائمة شغّل فقط ما لم يُشغَّل بعد، بنفس الترتيب.)
 

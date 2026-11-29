@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeEmail, looksLikeEmail } from "@/lib/authFlow.mjs";
 import { NAME_ALIASES, isMe } from "@/lib/mywork.mjs";
 import { useEffect, useMemo, useState } from "react";
 import { usersStore, tasksStore } from "@/lib/store";
@@ -331,6 +332,13 @@ export default function TeamPage() {
             onCancel={() => setEditing(null)}
             onSave={async (payload) => {
               try {
+                // البريد هو مفتاح الدخول: موحّد (أحرف صغيرة بلا مسافات/محارف خفية) وغير مكرر
+                if (payload.email) {
+                  payload = { ...payload, email: normalizeEmail(payload.email) };
+                  const dup = (users || []).find((x) => x.id !== editing.id && normalizeEmail(x.email) === payload.email);
+                  if (dup) { alert(`البريد ${payload.email} مستخدم لـ«${dup.name}». كل شخص يحتاج بريداً مختلفاً للدخول.`); return; }
+                  if (!looksLikeEmail(payload.email)) { alert("صيغة البريد غير صحيحة. اكتب البريد كاملاً مثل name@seemprime.sa"); return; }
+                }
                 if (editing.id) {
                   await usersStore.update(editing.id, payload);
                   setEditing(null);

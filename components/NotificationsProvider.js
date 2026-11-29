@@ -179,7 +179,10 @@ export function NotificationsProvider({ children }) {
   useEffect(() => { reload(); }, [reload, viewer?.id]);
 
   // تحميل إعدادات إشعارات البريد (مع ترحيل الحقل القديم recipients)
+  // يُعاد التحميل بعد الدخول: قبل الدخول لا يقرأ المفتاح العام الإعدادات (محمية)، فبدون إعادة التحميل
+  // تبقى الإعدادات الافتراضية طوال الجلسة وقد يحفظها المدير فوق الإعدادات الحقيقية.
   useEffect(() => {
+    if (!viewer?.id) return;
     appSettings.get("notify").then((p) => {
       if (!p) return;
       const migrated = { ...DEFAULT_NOTIFY, ...p, events: { ...DEFAULT_NOTIFY.events, ...(p.events || {}) }, meetingMail: { ...DEFAULT_MEETING_MAIL, ...(p.meetingMail || {}) } };
@@ -187,7 +190,7 @@ export function NotificationsProvider({ children }) {
       if (!Array.isArray(migrated.recipientUsers)) migrated.recipientUsers = [];
       setNotifyPrefs(migrated);
     }).catch(() => {});
-  }, []);
+  }, [viewer?.id]);
 
   const saveNotifyPrefs = useCallback(async (patch) => {
     setNotifyPrefs((prev) => {

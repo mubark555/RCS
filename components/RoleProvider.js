@@ -17,6 +17,7 @@ export function RoleProvider({ children }) {
   const [viewerId, setViewerId] = useState(null);
   const [ready, setReady] = useState(false);
   const [noAccess, setNoAccess] = useState(false);
+  const [noAccessReason, setNoAccessReason] = useState(""); // suspended | not_added
   const [loadError, setLoadError] = useState(""); // تعذّر تحميل المستخدمين (غير «لا صلاحية»)
   const [retryTick, setRetryTick] = useState(0);
   // قائمة الحسابات المخوّلة بقسم المالية (معرّفات مستخدمين) — يعيّنها مالك النظام
@@ -45,6 +46,7 @@ export function RoleProvider({ children }) {
         if (access === "none" || access === "suspended") {
           const err = new Error(access === "suspended" ? "الحساب موقوف." : "البريد غير مضاف في الفريق.");
           err.code = "NO_ACCESS";
+          err.reason = access === "suspended" ? "suspended" : "not_added";
           throw err;
         }
         last = new Error("قائمة المستخدمين رجعت فاضية.");
@@ -70,6 +72,7 @@ export function RoleProvider({ children }) {
     const matched = list.find((u) => (u.email || "").trim().toLowerCase() === email && email);
     if (matched && matched.status === "suspended") {
       // حساب موقوف من قسم الفريق → لا دخول
+      setNoAccessReason("suspended");
       setNoAccess(true);
       setViewerId(null);
       return;
@@ -94,6 +97,7 @@ export function RoleProvider({ children }) {
       }
     }
     // مسجّل الدخول لكن بريده غير مضاف كمستخدم → لا صلاحية
+    setNoAccessReason("not_added");
     setNoAccess(true);
     setViewerId(null);
   }, [authEmail, reloadUsers]);
@@ -111,6 +115,7 @@ export function RoleProvider({ children }) {
           setViewerId(null);
           if (e?.code === "NO_ACCESS") {
             // ليس عضواً فعّالاً → شاشة «لا تملك صلاحية الدخول» بدل «تعذّر التحميل»
+            setNoAccessReason(e.reason || "not_added");
             setNoAccess(true);
             setLoadError("");
           } else {
@@ -196,7 +201,8 @@ export function RoleProvider({ children }) {
   let scopeProjects = null;
   if (viewer && perms.scope !== "all") {
     const fromProjects = projects
-      .filter((p) => projClients(p).includes(viewer.name) || projMembers(p).includes(viewer.name) || projManagers(p).includes(viewer.name))
+      // بالاسم أو أحد أسمائه البديلة (مثل «Lujain(PM)» = «لجين») — وإلا يظهر النظام فاضياً لعضو مسجّل في مشاريعه باسم آخر
+      .filter((p) => [...projClients(p), ...projMembers(p), ...projManagers(p)].some((n) => isMe(n, viewer)))
       .map((p) => p.name);
     scopeProjects = [...new Set([...fromProjects, ...userProjects(viewer)])];
   }
@@ -224,7 +230,7 @@ export function RoleProvider({ children }) {
 
   return (
     <RoleCtx.Provider
-      value={{ users, projects, viewer, viewerId, setViewer, reloadUsers, reloadProjects, role, scopeProjects, clientProject, team, readOnly, canManage, canFinance, canFinanceEdit, canApprove, canDeliver, financeUsers, financeEditors, saveFinanceUsers, ready, allowSwitch, noAccess, loadError, retryLogin, perms, permsOf, can, ability, permOverrides, savePermissions, canManagePerms, taskVisible, isInvolved, decisionBlockFor }}
+      value={{ users, projects, viewer, viewerId, setViewer, reloadUsers, reloadProjects, role, scopeProjects, clientProject, team, readOnly, canManage, canFinance, canFinanceEdit, canApprove, canDeliver, financeUsers, financeEditors, saveFinanceUsers, ready, allowSwitch, noAccess, noAccessReason, loadError, retryLogin, perms, permsOf, can, ability, permOverrides, savePermissions, canManagePerms, taskVisible, isInvolved, decisionBlockFor }}
     >
       {children}
     </RoleCtx.Provider>

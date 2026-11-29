@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { useSettings, brandTitle } from "@/components/SettingsProvider";
 import { BrandLogos } from "@/components/BrandMark";
+import { authErrorAr, normalizeEmail, looksLikeEmail, RESEND_SECONDS } from "@/lib/authFlow.mjs";
 
 const C = {
   primary: "#E36A62",
@@ -23,16 +24,9 @@ const KEYFRAMES = `
 @keyframes lg_logoPop{0%{opacity:0;transform:scale(.6) rotate(-12deg)}60%{transform:scale(1.12) rotate(4deg)}100%{opacity:1;transform:scale(1) rotate(0)}}
 `;
 
-// أخطاء الشبكة تظهر بالعربية بدل «Failed to fetch»
-const NET_ERR = "تعذّر الاتصال بالخادم. تحقق من الإنترنت، أو تواصل مع مدير النظام (قد تكون قاعدة البيانات متوقفة مؤقتاً).";
-function friendly(msg, fallback) {
-  const m = String(msg || "");
-  if (/failed to fetch|networkerror|load failed|network request failed/i.test(m)) return NET_ERR;
-  return m || fallback;
-}
 
 export default function LoginScreen() {
-  const { signInWithEmail, verifyOtp } = useAuth();
+  const { signInWithEmail, verifyOtp, initError } = useAuth();
   const { settings } = useSettings();
 
   const [step, setStep] = useState("email"); // email | otp
@@ -58,13 +52,17 @@ export default function LoginScreen() {
     try {
       const { error } = await signInWithEmail(addr);
       if (error) {
-        setEmailError(friendly(error.message, "تعذّر الإرسال، تأكد من البريد وحاول مجدداً."));
+        const msg = authErrorAr(error, "send");
+        // في شاشة الرمز يظهر الخطأ تحت الرمز (مثل: إعادة الإرسال قبل المهلة)
+        if (step === "otp") setOtpError(msg); else setEmailError(msg);
+        const wait = String(error.message || "").match(/after (\d+) seconds?/i);
+        if (wait) setResendIn(Number(wait[1]));
         return false;
       }
-      setResendIn(45);
+      setResendIn(RESEND_SECONDS);
       return true;
     } catch (e) {
-      setEmailError(friendly(e?.message, "حدث خطأ غير متوقع."));
+      setEmailError(authErrorAr(e, "send"));
       return false;
     } finally {
       setLoading(false);
@@ -73,8 +71,10 @@ export default function LoginScreen() {
 
   async function submitEmail(e) {
     e.preventDefault();
-    const addr = email.trim();
+    const addr = normalizeEmail(email);
     if (!addr) return;
+    if (!looksLikeEmail(addr)) { setEmailError("صيغة البريد غير صحيحة. اكتب البريد كاملاً مثل name@seemprime.sa"); return; }
+    setEmail(addr);
     const ok = await sendCode(addr);
     if (ok) {
       setDigits(["", "", "", "", "", ""]);
@@ -87,15 +87,15 @@ export default function LoginScreen() {
     setLoading(true);
     setOtpError("");
     try {
-      const { error } = await verifyOtp(email.trim(), code);
+      const { error } = await verifyOtp(email, code);
       // عند النجاح تتغيّر الجلسة تلقائياً وتُستبدل الواجهة بالنظام
       if (error) {
-        setOtpError(friendly(error.message, "الرمز غير صحيح أو منتهي الصلاحية."));
+        setOtpError(authErrorAr(error, "verify"));
         setDigits(["", "", "", "", "", ""]);
         setTimeout(() => inputs.current[0]?.focus(), 40);
       }
     } catch (e) {
-      setOtpError(friendly(e?.message, "حدث خطأ غير متوقع."));
+      setOtpError(authErrorAr(e, "verify"));
     } finally {
       setLoading(false);
     }
@@ -133,7 +133,7 @@ export default function LoginScreen() {
 
   async function resend() {
     if (resendIn > 0) return;
-    await sendCode(email.trim());
+    await sendCode(normalizeEmail(email));
   }
 
   return (
@@ -158,9 +158,13 @@ export default function LoginScreen() {
 
         {step === "email" ? (
           <div style={{ animation: "lg_cardIn .35s ease both" }}>
+            {initError && (
+              <div style={{ background: "#FDECEB", color: C.primary, borderRadius: 12, padding: "10px 12px", fontSize: 13, fontWeight: 600, marginBottom: 14 }}>{initError}</div>
+            )}
             <h1 style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-.5px" }}>تسجيل الدخول</h1>
             <p style={{ color: C.muted, fontSize: 15, lineHeight: 1.9, marginTop: 8 }}>أدخل بريدك الإلكتروني وسنرسل لك رمز تحقق عبر الإيميل.</p>
-            <form onSubmit={submitEmail} style={{ marginTop: 26 }}>
+            {/* noValidate: تحقق المتصفح يرفض البريد المنسوخ بمحارف خفية برسالة تقنية — نحن ننظّفه ونتحقق منه بأنفسنا */}
+            <form onSubmit={submitEmail} noValidate style={{ marginTop: 26 }}>
               <label style={{ display: "block", fontSize: 14, fontWeight: 700, marginBottom: 9 }}>البريد الإلكتروني</label>
               <div style={{ display: "flex", alignItems: "center", gap: 10, background: C.boxBg, border: `1.5px solid ${emailError ? C.primary : "transparent"}`, borderRadius: 14, padding: "0 14px", height: 54 }}>
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#C9BFAD" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3" /><path d="m3 6 9 6 9-6" /></svg>
@@ -216,7 +220,10 @@ export default function LoginScreen() {
               {loading ? <span style={spinnerStyle} /> : "تأكيد وتسجيل الدخول"}
             </button>
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 22, fontSize: 13.5, color: C.muted }}>
+            <p style={{ color: C.faint, fontSize: 12.5, lineHeight: 1.8, textAlign: "center", marginTop: 14 }}>
+              ما وصلك؟ شيّك على البريد غير المرغوب (Junk). الرمز صالح لساعة، واستخدم <b>آخر</b> رمز وصلك — كل طلب جديد يلغي اللي قبله.
+            </p>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 10, fontSize: 13.5, color: C.muted }}>
               <span>لم يصلك الرمز؟</span>
               {resendIn > 0 ? (
                 <span style={{ color: C.faint, fontWeight: 600 }}>إعادة الإرسال خلال {resendIn}ث</span>

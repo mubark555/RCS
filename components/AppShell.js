@@ -22,7 +22,7 @@ import { useAmalEnabled } from "@/lib/amalPref";
 
 export default function AppShell({ children }) {
   const { loading, authed, isCloud, authEmail, signOut } = useAuth();
-  const { ready, noAccess, loadError, retryLogin, can } = useRole();
+  const { ready, noAccess, noAccessReason, loadError, retryLogin, can } = useRole();
   const path = usePathname();
   const section = sectionOfPath(path);
   const blocked = ready && section && !can(section, "view");
@@ -74,12 +74,25 @@ export default function AppShell({ children }) {
         <div className="login-card" style={{ textAlign: "center" }}>
           <div className="login-sent">
             <div className="ic"><Icon name="alert" size={30} /></div>
-            <h2>لا تملك صلاحية الدخول</h2>
-            <p>
-              بريدك <b dir="ltr">{authEmail}</b> غير مضاف كمستخدم في النظام.
-              <br />
-              تواصل مع مدير النظام لإضافة بريدك إلى قسم الفريق.
-            </p>
+            {noAccessReason === "suspended" ? (
+              <>
+                <h2>حسابك موقوف</h2>
+                <p>
+                  الحساب المرتبط ببريدك <b dir="ltr">{authEmail}</b> موقوف حالياً من قسم الفريق.
+                  <br />
+                  تواصل مع مدير النظام لإعادة تفعيله.
+                </p>
+              </>
+            ) : (
+              <>
+                <h2>لا تملك صلاحية الدخول</h2>
+                <p>
+                  دخلت بالبريد <b dir="ltr">{authEmail}</b>، وهذا البريد غير مضاف في قسم الفريق.
+                  <br />
+                  تأكد إنه نفس البريد المسجّل لك في النظام، أو تواصل مع مدير النظام لإضافته.
+                </p>
+              </>
+            )}
             <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
               <button className="btn" onClick={retryLogin}>إعادة المحاولة</button>
               <button className="btn ghost" onClick={signOut}>تسجيل الخروج</button>

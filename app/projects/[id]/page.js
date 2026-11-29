@@ -334,7 +334,7 @@ export default function ProjectPage() {
             </div>
             {files.length === 0 ? <div className="muted" style={{ fontSize: 13, marginBottom: 12 }}>لا روابط بعد.</div> : files.map((f) => (
               <div className="file-line" key={f.id}>
-                <span style={{ color: "var(--primary)", display: "inline-flex" }}><Icon name={f.kind === "link" ? "link" : "file"} size={15} /></span>
+                <span style={{ color: "var(--primary)", display: "inline-flex" }}><Icon name={f.kind === "link" ? "link" : f.kind === "drive" ? "folder" : "file"} size={15} /></span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                   {f.category && <small className="muted">{f.category}</small>}

@@ -6,7 +6,7 @@ import { useRole } from "@/components/RoleProvider";
 import { appSettings, isCloud } from "@/lib/store";
 import Icon from "@/components/Icon";
 import { DATE_LOCALE } from "@/lib/constants";
-import { projectCodeTable, isValidCode, formatArchiveCode, CATEGORY_CODES, normName } from "@/lib/archiveIndex.mjs";
+import { projectCodeTable, isValidCode, formatArchiveCode, CATEGORY_CODES, normName, SOURCES } from "@/lib/archiveIndex.mjs";
 import { PHASE_LABELS } from "@/lib/archiveSync.mjs";
 import { syncCall, archiveIndexCall } from "@/lib/archiveIndexClient";
 import { previousMonth } from "@/lib/archiveMonthly.mjs";
@@ -167,9 +167,10 @@ function SyncPanel() {
     <div>
       <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>مزامنة الفهرس واسترجاع الملفات القديمة</div>
       <p className="muted" style={{ fontSize: 12.5, margin: "0 0 10px" }}>
-        تمر على كل ملفات الأرشيف والمهام والمالية والمشاريع، ومرفقات الشات والمحادثات، وكامل شجرة Google Drive
-        (بما فيها الملفات المرفوعة مباشرة من Drive)، وتسجّل الناقص وتحدّث الموجود، وتعلّم «محذوف» على أي ملف اختفى من مصدره.
-        آمنة للتكرار، ولو انقطعت تكمل من آخر نقطة.
+        تمر على كل ملفات النظام في كل المشاريع: مرفقات المهام وشاتها، ملفات المشاريع، المحادثات، روابط الاجتماعات والمحاضر،
+        الفواتير، الروابط، وكامل شجرة Google Drive (بما فيها الملفات المرفوعة مباشرة من Drive)، وتسجّل الناقص بأرقام أرشفة
+        وتعلّم «محذوف» على ما اختفى من مصدره. آمنة للتكرار، وتعمل بجلستك — لا تحتاج مفتاح الخدمة.
+        الملفات الجديدة من أي مكان في النظام تدخل الفهرس تلقائياً، فهذي للتعبئة الأولى أو للمراجعة.
       </p>
       {keyMissing && <div className="aix-warn strong"><Icon name="alert" size={15} /> {error}</div>}
       {error && !keyMissing && <div className="aix-warn"><Icon name="alert" size={14} /> {error}</div>}
@@ -200,7 +201,15 @@ function SyncPanel() {
             <Stat n={last.errors} label="أخطاء" tone={last.errors ? "bad" : ""} />
           </div>
           {last.drive_skipped && <div className="aix-warn"><Icon name="alert" size={14} /> تم تخطّي Google Drive: {last.drive_skipped}</div>}
-          {last.chat_skipped && <div className="muted" style={{ fontSize: 12 }}>تم تخطّي المحادثات: {last.chat_skipped}</div>}
+          {last.by_source && Object.keys(last.by_source).length > 0 && (
+            <div className="aix-bysrc">
+              {Object.entries(last.by_source).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).map(([k, n]) => (
+                <span key={k}>{SOURCES[k] || k}: <b>{Number(n).toLocaleString("en-US")}</b></span>
+              ))}
+              {last.total_active != null && <span>المجموع الفعّال في الفهرس: <b>{Number(last.total_active).toLocaleString("en-US")}</b></span>}
+            </div>
+          )}
+          {last.drive_gone_skipped && <div className="muted" style={{ fontSize: 12 }}>{last.drive_gone_skipped}</div>}
           {last.drive_new?.length > 0 && (
             <details>
               <summary style={{ cursor: "pointer", fontSize: 12.5 }}>ملفات Drive جديدة ما كانت مسجّلة في الفهرس ({last.drive_new.length})</summary>

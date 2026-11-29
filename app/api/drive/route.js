@@ -12,7 +12,6 @@ import {
 } from "@/lib/googleDrive.mjs";
 import { driveEntry, drivePathText, ARCHIVE_FOLDER } from "@/lib/driveIndex.mjs";
 import { activityLabel } from "@/lib/fileIndexEntries.mjs";
-import { SERVICE_KEY_MISSING } from "@/lib/archiveSync.mjs";
 
 export const runtime = "nodejs";
 const STORE_KEY = "drive_oauth"; // { enc, email, root, root_name, connected_at, by } — رمز التحديث مشفّر
@@ -66,9 +65,9 @@ async function indexContext(sb) {
 }
 
 // يسجّل ملف Drive في الفهرس + سجل الأنشطة. يرجع { indexed, archive_code } ولا يرمي خطأ أبداً.
+// بدون مفتاح الخدمة يُكتب بجلسة المستخدم نفسه (file_index_upsert يتحقق: صلاحية تعديل Drive + رابط Drive حقيقي)
 async function recordDriveFile(cfg, auth, id) {
-  const svc = serviceDb();
-  if (!svc) return { indexed: false, reason: SERVICE_KEY_MISSING.drive };
+  const svc = serviceDb() || auth.sb;
   const f = await fileMeta(cfg, id);
   if (f.mimeType === FOLDER_MIME) return { indexed: false, reason: "مجلد" };
   const trail = await trailOf(cfg, (f.parents || [])[0]); // يرفض أي ملف خارج المجلد الرئيسي
@@ -94,8 +93,7 @@ async function recordDriveFile(cfg, auth, id) {
 
 // عند نقل ملف/مجلد لسلة Drive: الصفوف المطابقة في الفهرس تصير «محذوف» (بدون حذف الصف)
 async function markDriveDeleted(auth, { id, folderPath }) {
-  const svc = serviceDb();
-  if (!svc) return SERVICE_KEY_MISSING.driveTrash;
+  const svc = serviceDb() || auth.sb;
   const by = auth.user?.name || "";
   const now = new Date().toISOString();
   let q = svc.from("file_index").select("*").eq("source", "drive").eq("status", "active");

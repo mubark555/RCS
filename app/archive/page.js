@@ -7,6 +7,8 @@ import { DATE_LOCALE } from "@/lib/constants";
 import Modal from "@/components/Modal";
 import Icon from "@/components/Icon";
 import { SOURCES, CONFIDENTIALITY, STATUSES, UNKNOWN_UPLOADER } from "@/lib/archiveIndex.mjs";
+import { projectDriveTarget, uploadToProjectDrive } from "@/lib/driveUpload";
+import { driveReal } from "@/lib/driveClient";
 import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS } from "@/lib/archiveView.mjs";
 
 const CATEGORIES = ["عقود", "تصاميم", "عروض", "تقارير", "فواتير", "محاضر", "تسجيلات", "أخرى"];
@@ -135,15 +137,25 @@ export default function ArchivePage() {
     catch { window.prompt("الرابط الدائم:", link); }
   }
 
-  const canDelete = (row) => canEdit && row.status === "active" && FILES_SOURCES.includes(row.source) && (row.confidentiality !== "finance" || canFinanceEdit);
+  const canDelete = (row) => row.status === "active" && (
+    row.source === "drive" ? isCloud && can("drive", "edit")
+      : canEdit && FILES_SOURCES.includes(row.source) && (row.confidentiality !== "finance" || canFinanceEdit));
 
   async function del(row) {
     if (!confirm(`حذف الملف؟\n\n${row.archive_code}\n${row.name}\n\nيبقى في الفهرس بحالة «محذوف».`)) return;
     setBusyId(row.id);
     try {
-      const rec = (await filesStore.list()).find((x) => String(x.id) === String(row.source_ref));
-      if (rec) await filesStore.remove(rec);
-      else await fileIndexStore.upsert({ source: row.source, source_ref: row.source_ref, status: "deleted" });
+      if (row.source === "drive") {
+        // ملف Drive: ينقل لسلة Drive (الخادم يعلّمه «محذوف» في الفهرس)، ويُحذف من صفحة المشروع إن رُفع من النظام
+        const r = await driveReal.remove(row.source_ref);
+        const rec = (await filesStore.list()).find((x) => x.kind === "drive" && x.path === `drive:${row.source_ref}`);
+        if (rec) await filesStore.remove(rec);
+        if (r?.index_warning) setToast(r.index_warning);
+      } else {
+        const rec = (await filesStore.list()).find((x) => String(x.id) === String(row.source_ref));
+        if (rec) await filesStore.remove(rec);
+        else await fileIndexStore.upsert({ source: row.source, source_ref: row.source_ref, status: "deleted" });
+      }
       await reload();
     } catch (e) {
       setToast(`تعذّر الحذف: ${e?.message || e}`);
@@ -345,20 +357,47 @@ function StatCard({ ico, tone, v, k, onClick, on, title }) {
   );
 }
 
-function UploadForm({ onDone, onCancel }) {
+// المشاريع التي يحق للمستخدم الرفع لها (نطاقه)، والمشروع إلزامي — لا ملفات معلّقة بلا مشروع
+function useUploadProjects() {
   const projectNames = useProjectNames();
+  const { scopeProjects } = useRole();
+  return scopeProjects ? projectNames.filter((p) => scopeProjects.includes(p)) : projectNames;
+}
+
+function UploadForm({ onDone, onCancel }) {
+  const projectNames = useUploadProjects();
+  const { can } = useRole();
   const fileRef = useRef(null);
   const [meta, setMeta] = useState({ project: "", category: CATEGORIES[0], note: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [drive, setDrive] = useState(null); // { ready, label } — وجهة الرفع في Google Drive
+
+  // الرفع لمجلد المشروع في Drive إن كان مربوطاً ويملك المستخدم صلاحية الرفع فيه، وإلا تخزين النظام
+  const canDrive = isCloud && can("drive", "edit");
+  useEffect(() => {
+    let live = true;
+    if (!canDrive || !meta.project) { setDrive(null); return; }
+    projectDriveTarget({ project: meta.project, category: meta.category })
+      .then((t) => live && setDrive(t ? { ready: true, label: t.label } : { ready: false }))
+      .catch(() => live && setDrive({ ready: false }));
+    return () => { live = false; };
+  }, [canDrive, meta.project, meta.category]);
 
   async function submit(e) {
     e.preventDefault();
     const file = fileRef.current?.files?.[0];
     if (!file) { setErr("اختر ملفاً أولاً"); return; }
+    if (!meta.project) { setErr("اختر المشروع — كل ملف لازم يكون تحت مشروع."); return; }
     setBusy(true); setErr("");
     try {
-      await filesStore.upload(file, meta);
+      if (drive?.ready) {
+        const up = await uploadToProjectDrive(file, meta);
+        if (!up?.id) throw new Error("تعذّر الرفع إلى Google Drive.");
+        await filesStore.addDrive({ name: up.name || file.name, url: up.link, drive_file_id: up.id, size: file.size, mime: file.type || "", project: meta.project, category: meta.category, note: meta.note });
+      } else {
+        await filesStore.upload(file, meta);
+      }
       await onDone();
     } catch (e2) {
       setErr("تعذّر الرفع: " + (e2?.message || e2));
@@ -371,9 +410,9 @@ function UploadForm({ onDone, onCancel }) {
     <form onSubmit={submit}>
       <label className="field"><span>الملف *</span><input type="file" ref={fileRef} /></label>
       <div className="form-grid">
-        <label className="field"><span>المشروع</span>
-          <select value={meta.project} onChange={(e) => setMeta({ ...meta, project: e.target.value })}>
-            <option value="">—</option>
+        <label className="field"><span>المشروع *</span>
+          <select value={meta.project} onChange={(e) => setMeta({ ...meta, project: e.target.value })} required>
+            <option value="" disabled>اختر المشروع…</option>
             {projectNames.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
@@ -384,6 +423,14 @@ function UploadForm({ onDone, onCancel }) {
         </label>
       </div>
       <label className="field"><span>ملاحظة</span><input value={meta.note} onChange={(e) => setMeta({ ...meta, note: e.target.value })} /></label>
+      {meta.project && (
+        <div className="aix-dest">
+          <Icon name="folder" size={14} />
+          {drive?.ready
+            ? <span>يُرفع إلى Google Drive: <b dir="auto">{drive.label}</b> — ويظهر في صفحة المشروع والفهرس.</span>
+            : <span>يُحفظ في تخزين النظام تحت مشروع <b>{meta.project}</b> — ويظهر في صفحة المشروع والفهرس.{canDrive && drive && !drive.ready ? " (Google Drive غير مربوط)" : ""}</span>}
+        </div>
+      )}
       {err && <div style={{ color: "#cf4940", fontSize: 13, marginBottom: 10 }}>{err}</div>}
       <div className="modal-actions">
         <button type="submit" className="btn primary" disabled={busy}>{busy ? "جاري الرفع…" : "رفع"}</button>
@@ -394,7 +441,7 @@ function UploadForm({ onDone, onCancel }) {
 }
 
 function LinkForm({ onDone, onCancel }) {
-  const projectNames = useProjectNames();
+  const projectNames = useUploadProjects();
   const [f, setF] = useState({ name: "", url: "", project: "", category: "محاضر", note: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -403,6 +450,7 @@ function LinkForm({ onDone, onCancel }) {
   async function submit(e) {
     e.preventDefault();
     if (!f.url.trim()) { setErr("أدخل الرابط"); return; }
+    if (!f.project) { setErr("اختر المشروع — كل رابط لازم يكون تحت مشروع."); return; }
     setBusy(true); setErr("");
     try {
       await filesStore.addLink(f);
@@ -419,9 +467,9 @@ function LinkForm({ onDone, onCancel }) {
       <label className="field"><span>الرابط *</span><input value={f.url} onChange={set("url")} placeholder="https://…" /></label>
       <label className="field"><span>الاسم / الوصف</span><input value={f.name} onChange={set("name")} placeholder="مثال: محضر اجتماع 20 يوليو" /></label>
       <div className="form-grid">
-        <label className="field"><span>المشروع</span>
-          <select value={f.project} onChange={set("project")}>
-            <option value="">—</option>
+        <label className="field"><span>المشروع *</span>
+          <select value={f.project} onChange={set("project")} required>
+            <option value="" disabled>اختر المشروع…</option>
             {projectNames.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>

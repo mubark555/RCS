@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sourceOfFileRow, entryFromFileRow, entriesFromMessage, activityLabel } from "../lib/fileIndexEntries.mjs";
+import { sourceOfFileRow, entryFromFileRow, entriesFromMessage, activityLabel, driveIdOf } from "../lib/fileIndexEntries.mjs";
 
 test("مصدر الملف حسب مكان رفعه", () => {
   assert.equal(sourceOfFileRow({ category: "تصاميم" }), "archive");
@@ -57,4 +57,18 @@ test("مرفقات الرسائل: صف لكل مرفق برقم ثابت <id>#<
 test("نص سجل الأنشطة = رقم الأرشفة + الاسم", () => {
   assert.equal(activityLabel({ archive_code: "GCC-HOM-DSN-2026-0042", name: "logo.png" }), "GCC-HOM-DSN-2026-0042 — logo.png");
   assert.equal(activityLabel({ name: "logo.png" }), "logo.png");
+});
+
+test("ملف مرفوع لمجلد المشروع في Drive (kind=drive) = صف drive واحد بمعرّف Drive (لا يتكرر مع تسجيل Drive)", () => {
+  const row = { id: "f9", kind: "drive", name: "عقد.pdf", path: "drive:1AbC", url: "https://drive.google.com/file/d/1AbC/view", project: "Homera", category: "عقود", uploaded_by: "لجين" };
+  assert.equal(driveIdOf(row), "1AbC");
+  assert.equal(sourceOfFileRow(row), "drive");
+  const e = entryFromFileRow(row);
+  assert.equal(e.source, "drive");
+  assert.equal(e.source_ref, "1AbC");
+  assert.equal(e.drive_file_id, "1AbC");
+  assert.equal(e.storage, "drive");
+  assert.equal(e.url, row.url);
+  assert.equal(e.project, "Homera");
+  assert.equal(e.uploaded_by_name, "لجين");
 });

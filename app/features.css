@@ -982,3 +982,5 @@ th.pm-sticky { background: var(--surface-2); }
 .aix-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.5; unicode-bidi: isolate; }
 .aix-title-cell .aix-kind { display: inline-block; width: fit-content; }
 .aix-title.auto { font-style: normal; }
+.aix-name .aix-link-sub { font-size: 11px; color: var(--teal); }
+.aix-title-cell { min-width: 240px; max-width: 330px; }

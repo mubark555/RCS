@@ -9,7 +9,7 @@ import Icon from "@/components/Icon";
 import { SOURCES, CONFIDENTIALITY, STATUSES, UNKNOWN_UPLOADER } from "@/lib/archiveIndex.mjs";
 import { projectDriveTarget, uploadToProjectDrive } from "@/lib/driveUpload";
 import { INDEX_CATEGORIES } from "@/lib/driveIndex.mjs";
-import { autoTitle } from "@/lib/autoTitle.mjs";
+import { autoTitle, autoTitleParts } from "@/lib/autoTitle.mjs";
 import { driveReal } from "@/lib/driveClient";
 import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS, annotateRows, isUntitled } from "@/lib/archiveView.mjs";
 
@@ -105,13 +105,13 @@ export default function ArchivePage() {
   function startEdit(r) {
     if (!canRename(r)) return;
     doneEdit.current = false;
-    setEditing({ id: String(r.id), draft: r.title || r.display_title || "" }); // التلقائي كاقتراح يُعدَّل
+    setEditing({ id: String(r.id), draft: r.title || r.title_full || r.display_title || "" }); // التلقائي (الكامل) كاقتراح يُعدَّل
   }
   async function saveTitle(id, draft) {
     const old = (rows || []).find((x) => String(x.id) === id);
     let t = String(draft || "").trim().replace(/\s+/g, " ").slice(0, 200);
     if (!old) return;
-    if (!old.title && t === autoTitle(old)) return; // قبِل الاقتراح كما هو: يبقى «تلقائي»
+    if (!old.title && (t === autoTitle(old) || t === autoTitleParts(old).full)) return; // قبِل الاقتراح كما هو: يبقى «تلقائي»
     if ((old.title || "") === t) return;
     setRows((rs) => rs.map((x) => (String(x.id) === id ? { ...x, title: t } : x))); // فوري، والحفظ بالخلفية
     try {
@@ -135,7 +135,7 @@ export default function ArchivePage() {
     const i = list.findIndex((x) => String(x.id) === String(r.id));
     const nxt = list[i + move];
     saveTitle(String(r.id), editing.draft);
-    if (nxt) { doneEdit.current = false; setEditing({ id: String(nxt.id), draft: nxt.title || nxt.display_title || "" }); }
+    if (nxt) { doneEdit.current = false; setEditing({ id: String(nxt.id), draft: nxt.title || nxt.title_full || nxt.display_title || "" }); }
     else setEditing(null);
   }
   function onEditBlur(r) {
@@ -402,7 +402,7 @@ export default function ArchivePage() {
                       ) : (
                         <div className="aix-title-row">
                           <span className={`aix-title ${r.title_kind}${canRename(r) ? " can" : ""}`} dir="rtl"
-                            title={`${r.display_title}${r.title_kind === "auto" ? " — اسم تلقائي مقترح" : ""}${canRename(r) ? " (اضغط للتعديل)" : ""}`}
+                            title={`${r.title_full || r.display_title}${r.title_kind === "auto" ? " — اسم تلقائي مقترح" : ""}${canRename(r) ? " (اضغط للتعديل)" : ""}`}
                             onClick={() => startEdit(r)}>{r.display_title}</span>
                           {canRename(r) && (
                             <button type="button" className="aix-pen" onClick={() => startEdit(r)} title="تسمية الملف" aria-label={`تسمية ${r.name}`}><Icon name="edit" size={13} /></button>
@@ -414,7 +414,8 @@ export default function ArchivePage() {
                         : r.title_kind === "auto" ? <small className="aix-kind auto">تلقائي</small> : <small className="aix-kind named">مسمّى</small>)}
                     </td>
                     <td className="aix-name">
-                      <span title={r.name} dir="auto">{r.name}</span>
+                      <span title={r.name} dir="auto">{r.file_label || r.name}</span>
+                      {r.file_label_sub && <small className="aix-link-sub">{r.file_label_sub} · {r.linked_drive?.archive_code}</small>}
                       {r.drive_path && <small className="muted" title={r.drive_path}>{r.drive_path}</small>}
                       {r.note && <small className="muted" title={r.note}>{r.note}</small>}
                     </td>

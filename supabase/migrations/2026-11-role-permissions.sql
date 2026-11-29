@@ -297,7 +297,9 @@ create policy chat_messages_insert on public.chat_messages for insert to authent
   ));
 create policy chat_messages_update on public.chat_messages for update to authenticated
   using ((select public.my_role()) = 'manager') with check ((select public.my_role()) = 'manager');
-create policy chat_messages_delete on public.chat_messages for delete to authenticated using ((select public.my_role()) = 'manager');
+-- الحذف: المدير، أو صاحب الرسالة نفسه (زر الحذف يظهر لصاحب الرسالة في الواجهة)
+create policy chat_messages_delete on public.chat_messages for delete to authenticated using (
+  (select public.my_role()) = 'manager' or author = any((select public.my_names())::text[]));
 
 -- شات المهمة: يتبع رؤية المهمة نفسها
 create policy task_comments_read on public.task_comments for select to authenticated using (
@@ -312,7 +314,8 @@ create policy task_comments_insert on public.task_comments for insert to authent
   ));
 create policy task_comments_update on public.task_comments for update to authenticated
   using ((select public.my_role()) = 'manager') with check ((select public.my_role()) = 'manager');
-create policy task_comments_delete on public.task_comments for delete to authenticated using ((select public.my_role()) = 'manager');
+create policy task_comments_delete on public.task_comments for delete to authenticated using (
+  (select public.my_role()) = 'manager' or author = any((select public.my_names())::text[]));
 
 -- ---------- إعدادات النظام ----------
 -- القراءة للأعضاء (+ هوية النظام قبل الدخول). الكتابة: المفاتيح الحساسة لأصحابها فقط

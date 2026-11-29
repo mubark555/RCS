@@ -12,6 +12,8 @@ import { PROJECTS, projManagers, projClients, projMembers, userProjects, isDone 
 import PermissionsMatrix, { PermissionsEditor } from "@/components/PermissionsMatrix";
 import { SECTIONS, ABILITIES, LEVELS } from "@/lib/permissions";
 import { useLeaves, activeLeaveOf, LEAVE_TYPES } from "@/lib/leaves";
+import { isCloud } from "@/lib/supabase";
+import { ensureAuthAccount, auditAuthAccounts } from "@/lib/teamAuthClient";
 
 const isActive = (u) => u?.status !== "suspended";
 
@@ -88,12 +90,43 @@ export default function TeamPage() {
   const [editing, setEditing] = useState(null);
   const [detail, setDetail] = useState(null);
   const [added, setAdded] = useState(null); // تأكيد بعد إضافة مستخدم
+  // حسابات الدخول (Supabase Auth): التسجيل الذاتي مقفل، فالمدير ينشئ حساب كل موظف من هنا
+  const [authMissing, setAuthMissing] = useState(() => new Set()); // معرّفات موظفين بلا حساب دخول
+  const [authNote, setAuthNote] = useState(null); // { tone: ok|warn, text }
+  const [fixingId, setFixingId] = useState(null);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
 
   async function reload() {
     setUsers(await usersStore.list());
     reloadUsers();
+    refreshAuthAudit();
+  }
+
+  async function refreshAuthAudit() {
+    if (!isCloud || !canManage) return;
+    const r = await auditAuthAccounts();
+    if (r.ok) setAuthMissing(new Set((r.missing || []).map((x) => x.id)));
+    else if (r.code === "service_key_missing") setAuthNote({ tone: "warn", text: r.error });
+  }
+
+  // ينشئ حساب الدخول للبريد (إن لم يوجد) ويعرض النتيجة
+  async function provisionAuth(u, { quiet = false } = {}) {
+    if (!isCloud || !u?.email) return null;
+    const r = await ensureAuthAccount(u.email);
+    if (r.skipped) return null;
+    if (r.ok) {
+      setAuthMissing((s) => { const n = new Set(s); n.delete(u.id); return n; });
+      if (!quiet) setAuthNote({ tone: "ok", text: `${u.name}: ${r.message}` });
+    } else {
+      setAuthNote({ tone: "warn", text: `${u.name}: ${r.error || "تعذّر إنشاء حساب الدخول."}` });
+    }
+    return r;
+  }
+
+  async function fixAuth(u) {
+    setFixingId(u.id);
+    try { await provisionAuth(u); } finally { setFixingId(null); }
   }
   useEffect(() => {
     try { if (new URLSearchParams(window.location.search).get("tab") === "perms") setTab("perms"); } catch {}
@@ -195,6 +228,20 @@ export default function TeamPage() {
         ))}
       </div>
 
+      {authNote && (
+        <div className={`tm-authnote ${authNote.tone}`} role="status">
+          <Icon name={authNote.tone === "ok" ? "check" : "alert"} size={16} />
+          <span style={{ flex: 1 }}>{authNote.text}</span>
+          <button className="btn sm ghost" onClick={() => setAuthNote(null)}>إغلاق</button>
+        </div>
+      )}
+      {canManage && authMissing.size > 0 && !authNote && (
+        <div className="tm-authnote warn" role="status">
+          <Icon name="alert" size={16} />
+          <span style={{ flex: 1 }}>{authMissing.size} موظف بلا حساب دخول — لن يقدروا يدخلون لأن التسجيل الذاتي مقفل. اضغط زر البريد بجانب كل واحد («إصلاح حساب الدخول»).</span>
+        </div>
+      )}
+
       <div className="tm-tabs">
         <button className={tab === "members" ? "on" : ""} onClick={() => setTab("members")}><Icon name="users" size={16} /> الأعضاء <span className="cnt">{users.length}</span></button>
         <button className={tab === "perms" ? "on" : ""} onClick={() => setTab("perms")}><Icon name="shield" size={16} /> الصلاحيات</button>
@@ -282,9 +329,15 @@ export default function TeamPage() {
                         <div className="tm-bar"><span style={{ width: `${pct(st.open)}%`, background: li.color }} /></div>
                       </div>
                       <div className="tm-foot">
-                        <span className="em">{u.email || "—"}</span>
+                        <span className="em">
+                          {u.email || "—"}
+                          {authMissing.has(u.id) && <span className="tm-noauth" title="لا يملك حساب دخول بعد — اضغط «إصلاح حساب الدخول»">بلا حساب دخول</span>}
+                        </span>
                         {canManage && (
                           <div className="acts">
+                            {isCloud && u.email && isActive(u) && (
+                              <button className={`tm-ib${authMissing.has(u.id) ? " warn" : ""}`} disabled={fixingId === u.id} onClick={(e) => { e.stopPropagation(); fixAuth(u); }} title="إصلاح حساب الدخول (ينشئه إن لم يوجد)"><Icon name="mail" size={15} /></button>
+                            )}
                             <button className="tm-ib" onClick={(e) => { e.stopPropagation(); setPermUser(u); }} title="الصلاحيات"><Icon name="shield" size={15} /></button>
                             <button className="tm-ib" onClick={(e) => { e.stopPropagation(); toggleActive(u); }} title={isActive(u) ? "إيقاف الحساب" : "تفعيل الحساب"}><Icon name={isActive(u) ? "lock" : "check"} size={15} /></button>
                             <button className="tm-ib" onClick={(e) => { e.stopPropagation(); setEditing(u); }} title="تعديل"><Icon name="edit" size={15} /></button>
@@ -334,10 +387,15 @@ export default function TeamPage() {
                 if (editing.id) {
                   await usersStore.update(editing.id, payload);
                   setEditing(null);
+                  // تغيّر البريد → حساب دخول للبريد الجديد
+                  const before = String(editing.email || "").trim().toLowerCase();
+                  const after = String(payload.email || "").trim().toLowerCase();
+                  if (after && after !== before) await provisionAuth({ ...editing, ...payload });
                   await reload();
                 } else {
                   const created = await usersStore.create(payload);
                   setEditing(null);
+                  const auth = payload.email ? await provisionAuth({ ...payload, ...(created || {}) }, { quiet: true }) : null;
                   await reload();
                   const joined = new Date(created?.created_at || Date.now())
                     .toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { year: "numeric", month: "long", day: "numeric" });
@@ -345,6 +403,9 @@ export default function TeamPage() {
                     name: (created || payload).name,
                     joined,
                     email: addEmailStatus(notifyPrefs, users || [], (created || payload).email),
+                    auth: !isCloud ? null : !payload.email
+                      ? { ok: false, text: "بلا بريد — لن يقدر يدخل حتى يُضاف بريده." }
+                      : auth?.ok ? { ok: true, text: auth.message } : { ok: false, text: auth?.error || "تعذّر إنشاء حساب الدخول." },
                   });
                 }
               } catch (err) {
@@ -390,6 +451,17 @@ export default function TeamPage() {
                 <div style={{ fontSize: 13.5, fontWeight: 700, color: added.email.ok ? "#16a34a" : "var(--text-2)" }}>{added.email.text}</div>
               </div>
             </div>
+            {added.auth && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderTop: "1px solid var(--border)" }}>
+                <span style={{ color: added.auth.ok ? "#16a34a" : "#b45309", display: "inline-flex" }}>
+                  <Icon name={added.auth.ok ? "check" : "alert"} size={18} />
+                </span>
+                <div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>حساب الدخول</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: added.auth.ok ? "#16a34a" : "#b45309" }}>{added.auth.text}</div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="modal-actions" style={{ marginTop: 18 }}>

@@ -41,7 +41,7 @@ export default function TopBar() {
   const meta = TITLES[key] || TITLES["/"];
 
   const [q, setQ] = useState("");
-  const { items, unread, open, setOpen, markAllRead, clearAll } = useNotifications();
+  const { items, unread, open, setOpen, markAllRead, clearAll, toastMuted, setToastMuted } = useNotifications();
   const bellRef = useRef(null);
 
   // إغلاق القائمة عند الضغط خارجها
@@ -54,10 +54,12 @@ export default function TopBar() {
   }, [open, setOpen]);
 
   function toggleBell() {
-    const next = !open;
-    setOpen(next);
-    if (next && unread > 0) markAllRead();
+    setOpen(!open);
   }
+  // فتح الجرس (من الزر أو من التوست المجمّع) يعلّم الإشعارات مقروءة
+  useEffect(() => {
+    if (open && unread > 0) markAllRead();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function submit(e) {
     e.preventDefault();
@@ -108,6 +110,10 @@ export default function TopBar() {
                 ))
               )}
             </div>
+            <label className="notif-mute">
+              <input type="checkbox" checked={!!toastMuted} onChange={(e) => setToastMuted(e.target.checked)} />
+              <span>إيقاف الإشعارات المنبثقة <small>(تبقى تصل هنا في الجرس)</small></span>
+            </label>
           </div>
         )}
       </div>

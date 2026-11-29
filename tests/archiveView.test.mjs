@@ -111,3 +111,53 @@ test("الاسم التلقائي: المشروع · نوع المحتوى من 
   assert.equal(autoTitle({ project: "Homera", name: "logo.png", drive_path: "seem / Homera / logo.png", uploaded_at: "2026-01-05T08:00:00Z", archive_code: "GCC-HOM-DSN-2026-0042" }), "Homera · صورة · 5 يناير 2026 · 0042");
   assert.equal(fileNumber("IMG_20261129_0042.JPG"), "0042");
 });
+
+test("روابط المهام والاجتماعات: الاسم التلقائي من المهمة/الاجتماع، وعمود الملف يعرض نوع الرابط أو ملف Drive المرتبط", async () => {
+  const { linkLabel, driveIdFromUrl } = await import("../lib/autoTitle.mjs");
+  const at = "2026-11-29T09:00:00Z";
+  const rows = [
+    { id: "t1", source: "task_link", project: "JAZ Chocolate", task_title: "فديو 1 نكهة الفل", archive_code: "GCC-JAZ-TSK-2026-1291", uploaded_at: at,
+      name: "https://drive.google.com/file/d/1AbCdEfGh/view?usp=sharing", url: "https://drive.google.com/file/d/1AbCdEfGh/view?usp=sharing", status: "active" },
+    { id: "t2", source: "task_link", project: "JAZ Chocolate", task_title: "فديو 1 نكهة الفل", uploaded_at: at,
+      name: "https://drive.google.com/file/d/DRV777/view", url: "https://drive.google.com/file/d/DRV777/view", status: "active" },
+    { id: "t3", source: "task_link", project: "Homera", task_title: "صفحة الهبوط", uploaded_at: at, name: "التصميم النهائي", url: "https://www.figma.com/design/x", status: "active" },
+    { id: "m1", source: "meeting", project: "ZL.Tours", note: "اجتماع تخطيط رحلة العلا مع فريق التصوير", uploaded_at: at, name: "https://docs.google.com/document/d/9xYz12/edit", url: "https://docs.google.com/document/d/9xYz12/edit", status: "active" },
+    { id: "d1", source: "drive", source_ref: "DRV777", project: "JAZ Chocolate", name: "JAZ_Fol_Final_v2.mp4", archive_code: "GCC-JAZ-REC-2026-0103", uploaded_at: at, status: "active", title: "إعلان نكهة الفل" },
+  ];
+  const a = Object.fromEntries(annotateRows(rows).map((r) => [r.id, r]));
+  assert.equal(a.t1.display_title, "JAZ Chocolate · فديو 1 نكهة الفل · 29 نوفمبر 2026");
+  assert.equal(a.t1.file_label, "رابط Google Drive");
+  assert.equal(a.t1.url, rows[0].url); // الرابط الكامل باقٍ لزر الفتح
+  assert.equal(a.t2.file_label, "JAZ_Fol_Final_v2.mp4"); // ملف Drive موجود في الفهرس
+  assert.equal(a.t2.file_label_sub, "رابط Google Drive");
+  assert.equal(a.t2.linked_drive.archive_code, "GCC-JAZ-REC-2026-0103");
+  assert.equal(a.t3.display_title, "Homera · التصميم النهائي · 29 نوفمبر 2026"); // للرابط عنوان: يُستخدم
+  assert.equal(a.t3.file_label, "التصميم النهائي");
+  assert.ok(a.m1.display_title.startsWith("ZL.Tours · اجتماع تخطيط"));
+  assert.ok(a.m1.display_title.length <= 52, a.m1.display_title);
+  assert.equal(a.m1.title_full, "ZL.Tours · اجتماع تخطيط رحلة العلا مع فريق التصوير · 29 نوفمبر 2026");
+  assert.equal(a.m1.file_label, "مستند Google");
+  assert.equal(a.d1.display_title, "إعلان نكهة الفل"); // اسم الموظف لا يُمس
+  assert.equal(linkLabel("https://www.example.com/a"), "رابط example.com");
+  assert.equal(linkLabel("https://drive.google.com/drive/folders/abc"), "مجلد Google Drive");
+  assert.equal(driveIdFromUrl("https://drive.google.com/open?id=ABCDEF12"), "ABCDEF12");
+  assert.equal(driveIdFromUrl("https://evil.com/file/d/ABCDEF12"), "");
+});
+
+test("الاسم التلقائي ≤ ~50 حرفاً: نوع المجلد المعروف يغلب، والمجلد الوصفي أول جزء قبل «-»", async () => {
+  const { autoTitleParts, folderKind } = await import("../lib/autoTitle.mjs");
+  const at = "2026-11-29T09:00:00Z";
+  const desc = autoTitleParts({ project: "ZL.Tours", name: "C3907.MP4", drive_path: "seem / ZL.Tours / شيف جورج - زل - قنيف / C3907.MP4", uploaded_at: at });
+  assert.equal(desc.short, "ZL.Tours · شيف جورج · 29 نوفمبر 2026 · 3907");
+  assert.equal(desc.full, "ZL.Tours · شيف جورج - زل - قنيف · 29 نوفمبر 2026 · 3907"); // الاسم الكامل للتلميح
+  // نوع معروف في مجلد أعلى يغلب المجلد الوصفي الأقرب
+  assert.equal(autoTitleParts({ project: "ZL.Tours", name: "C3908.MP4", drive_path: "seem / ZL.Tours / 05-Raw Videos / شيف جورج - زل - قنيف / C3908.MP4", uploaded_at: at }).short,
+    "ZL.Tours · فيديو خام · 29 نوفمبر 2026 · 3908");
+  assert.deepEqual(folderKind("05-Raw Videos"), { label: "فيديو خام", known: true });
+  assert.deepEqual(folderKind("شيف جورج - زل - قنيف"), { label: "شيف جورج", known: false, full: "شيف جورج - زل - قنيف" });
+  // مشروع ومجلد طويلان: يُختصر المشروع أولاً ثم الوصف، والنوع المعروف لا يُقصّ
+  const long = autoTitleParts({ project: "مزرعة قنيف الزراعية الكبرى", name: "IMG_1234.JPG", drive_path: "seem / مزرعة قنيف الزراعية الكبرى / Behind the scenes / IMG_1234.JPG", uploaded_at: at });
+  assert.ok(long.short.length <= 50, long.short);
+  assert.match(long.short, /كواليس/);
+  assert.ok(long.full.includes("مزرعة قنيف الزراعية الكبرى"));
+});

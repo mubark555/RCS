@@ -38,7 +38,7 @@ function Toggle({ on, onChange, disabled }) {
 }
 
 export default function NotifSettings() {
-  const { notifyPrefs, saveNotifyPrefs, pushToast } = useNotifications();
+  const { notifyPrefs, saveNotifyPrefs, pushToast, toastMuted, setToastMuted } = useNotifications();
   const { users } = useRole();
   const p = notifyPrefs;
   const [testing, setTesting] = useState(false);
@@ -95,10 +95,25 @@ export default function NotifSettings() {
   const dis = !p.emailEnabled;
 
   return (
+    <>
+    <div className="card" style={{ marginTop: 18 }}>
+      <div className="section-title">الإشعارات المنبثقة (لك أنت)</div>
+      <div style={{ ...row, borderTop: "1px solid var(--border)" }}>
+        <div>
+          <b style={{ fontSize: 14 }}>إيقاف الإشعارات المنبثقة</b>
+          <div className="muted" style={{ fontSize: 12 }}>
+            لا تظهر رسائل منبثقة أسفل الشاشة، وتظل كل الإشعارات تصل لمركز الإشعارات (الجرس). يُحفظ لحسابك على أي جهاز —
+            وكل موظف يقدر يغيّره لنفسه من أسفل قائمة الجرس.
+          </div>
+        </div>
+        <Toggle on={!!toastMuted} onChange={(v) => setToastMuted(v)} />
+      </div>
+    </div>
+
     <div className="card" style={{ marginTop: 18 }}>
       <div className="section-title">إشعارات البريد الإلكتروني</div>
       <p className="muted" style={{ fontSize: 12.5, marginTop: -4, marginBottom: 8 }}>
-        رسائل التوست ومركز الجرس تعمل دائماً داخل النظام. هنا تتحكّم بإشعارات <b>البريد</b> ونصوصها.
+        مركز الجرس يعمل دائماً داخل النظام. هنا تتحكّم بإشعارات <b>البريد</b> ونصوصها.
       </p>
 
       <div style={{ ...row, borderTop: "1px solid var(--border)" }}>
@@ -251,6 +266,7 @@ export default function NotifSettings() {
         <button className="btn" onClick={sendTest} disabled={testing || dis}>{testing ? "جاري الإرسال…" : "إرسال رسالة اختبار"}</button>
       </div>
     </div>
+    </>
   );
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastMuted } from "@/lib/toastPref";
 import { postNotify } from "@/lib/notifyClient";
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { onDataChange, notificationsStore, activityStore, appSettings, meetingsStore } from "@/lib/store";
@@ -150,6 +151,9 @@ export function getNotif(prefs, entityKey, action) {
 }
 
 let _toastSeq = 0;
+// التوست: 3 ظاهرة كحد أقصى (الأقدم يختفي)، ومدة ظهور 5 ثوانٍ تقريباً
+export const MAX_TOASTS = 3;
+export const TOAST_MS = 5000;
 
 const recLabelOf = (r) => (r ? r.name || r.title || r.task || "" : "");
 
@@ -160,6 +164,10 @@ export function NotificationsProvider({ children }) {
   const [items, setItems] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [open, setOpen] = useState(false);
+  // «إيقاف الإشعارات المنبثقة» لهذا المستخدم: لا توست للإشعارات، وتبقى في الجرس
+  const [toastMuted, setToastMutedPref] = useToastMuted(viewer?.id);
+  const mutedRef = useRef(false);
+  useEffect(() => { mutedRef.current = toastMuted; }, [toastMuted]);
   const [notifyPrefs, setNotifyPrefs] = useState(DEFAULT_NOTIFY);
   const timers = useRef({});
   const prefsRef = useRef(DEFAULT_NOTIFY);
@@ -200,18 +208,39 @@ export function NotificationsProvider({ children }) {
     });
   }, []);
 
-  const pushToast = useCallback((message, tone = "info") => {
+  const clearTimer = (id) => { if (timers.current[id]) { clearTimeout(timers.current[id]); delete timers.current[id]; } };
+
+  // opts: { kind: "notif" | "feedback", onClick, duration }
+  //   notif    = إشعار (تغيير بيانات، تنبيه، إعلان) — لا يظهر إن أوقف المستخدم الإشعارات المنبثقة
+  //   feedback = نتيجة إجراء قام به المستخدم الآن (مثل: أُرسل البريد) — يظهر دائماً
+  const pushToast = useCallback((message, tone = "info", opts = {}) => {
+    if (opts.kind === "notif" && mutedRef.current) return;
     const id = ++_toastSeq;
-    setToasts((t) => [...t, { id, message, tone }]);
+    setToasts((t) => {
+      const next = [...t, { id, message, tone, onClick: opts.onClick || null }];
+      const drop = next.slice(0, Math.max(0, next.length - MAX_TOASTS));
+      drop.forEach((x) => clearTimer(x.id));
+      return next.slice(-MAX_TOASTS);
+    });
     timers.current[id] = setTimeout(() => {
       setToasts((t) => t.filter((x) => x.id !== id));
       delete timers.current[id];
-    }, 3800);
+    }, opts.duration || TOAST_MS);
   }, []);
 
   const dismissToast = useCallback((id) => {
     setToasts((t) => t.filter((x) => x.id !== id));
-    if (timers.current[id]) { clearTimeout(timers.current[id]); delete timers.current[id]; }
+    clearTimer(id);
+  }, []);
+
+  const dismissAllToasts = useCallback(() => {
+    setToasts((t) => { t.forEach((x) => clearTimer(x.id)); return []; });
+  }, []);
+
+  // فتح مركز الإشعارات (الجرس) — من التوست المجمّع مثلاً
+  const openBell = useCallback(() => {
+    setOpen(true);
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch {}
   }, []);
 
   // بريد دورة الاعتماد: موجّه للطرف المطلوب منه الإجراء فقط
@@ -289,7 +318,7 @@ export function NotificationsProvider({ children }) {
     const off = onDataChange(async (evt) => {
       const tone = (ACTION_AR[evt.action] || {}).tone || "info";
       const title = renderTemplate(prefsRef.current.titleTemplate, evt) || `${ACTION_PHRASE[evt.action] || ""} ${evt.entity}`;
-      pushToast(title, tone);
+      pushToast(title, tone, { kind: "notif" });
       // جرس أطراف السجل فقط (المسؤول عن المهمة ومديره…)، لا لكل الموظفين
       try {
         await notificationsStore.send(eventRecipients(evt, usersRef.current, viewerRef.current), { kind: evt.action, entity: evt.entity, title, body: "", read: false });
@@ -332,13 +361,13 @@ export function NotificationsProvider({ children }) {
   // إعلان حدث خارج جداول البيانات (إجازة، اعتماد محضر…): توست + جرس + سجل الأنشطة + بريد اختياري للفريق
   // people: أسماء المعنيين بالإعلان؛ audience: "managers" (افتراضي) | "team" | "none"
   const announce = useCallback(async ({ title, tone = "info", entity = "", label = "", action = "update", emailTo = null, emailBody = "", path = "", people = [], audience = "managers" }) => {
-    pushToast(title, tone);
+    pushToast(title, tone, { kind: "notif", onClick: openBell });
     try {
       await notificationsStore.send(announceRecipients({ people, audience }, usersRef.current, viewerRef.current), { kind: action, entity, title, body: "", read: false });
     } catch {}
     try { activityStore.log({ actor: viewerRef.current?.name || "", action, entity, label: label || title }); } catch {}
     if (emailTo && prefsRef.current.emailEnabled) sendEmail({ to: emailTo, subject: title, body: emailBody || title, path });
-  }, [pushToast, sendEmail]);
+  }, [pushToast, sendEmail, openBell]);
 
   // بريد الاجتماع لحضوره: kind = invite | update | cancel | reminder
   // يُرجع { ok, count, missing, error, skipped }
@@ -387,32 +416,43 @@ export function NotificationsProvider({ children }) {
     for (const n of cur) { notificationsStore.remove(n.id).catch(() => {}); }
   }, [items]);
 
-  const value = { items, unread, open, setOpen, reload, markAllRead, clearAll, pushToast, notifyPrefs, saveNotifyPrefs, announce, sendEmail, sendMeetingMail };
+  const value = { items, unread, open, setOpen, openBell, reload, markAllRead, clearAll, pushToast, notifyPrefs, saveNotifyPrefs, announce, sendEmail, sendMeetingMail, toastMuted, setToastMuted: setToastMutedPref };
 
   return (
     <NotifCtx.Provider value={value}>
       {children}
-      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} onDismissAll={dismissAllToasts} />
     </NotifCtx.Provider>
   );
 }
 
 export function useNotifications() {
   return useContext(NotifCtx) || {
-    items: [], unread: 0, open: false, setOpen: () => {}, reload: async () => {},
+    items: [], unread: 0, open: false, setOpen: () => {}, openBell: () => {}, reload: async () => {},
+    toastMuted: false, setToastMuted: () => {},
     markAllRead: async () => {}, clearAll: async () => {}, pushToast: () => {},
     notifyPrefs: DEFAULT_NOTIFY, saveNotifyPrefs: async () => {}, announce: async () => {}, sendEmail: async () => ({ ok: false }),
     sendMeetingMail: async () => ({ ok: false, skipped: true }),
   };
 }
 
-function ToastStack({ toasts, onDismiss }) {
+function ToastStack({ toasts, onDismiss, onDismissAll }) {
+  if (!toasts.length) return null;
   return (
-    <div className="toast-stack" dir="rtl">
+    <div className="toast-stack" dir="rtl" role="status" aria-live="polite">
+      {toasts.length > 1 && (
+        <button type="button" className="toast-closeall" onClick={onDismissAll}>إغلاق الكل ({toasts.length})</button>
+      )}
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast-${t.tone}`} onClick={() => onDismiss(t.id)}>
+        <div
+          key={t.id}
+          className={`toast toast-${t.tone}${t.onClick ? " toast-link" : ""}`}
+          onClick={() => { if (t.onClick) t.onClick(); onDismiss(t.id); }}
+          title={t.onClick ? "اضغط لفتح الإشعارات" : "اضغط للإغلاق"}
+        >
           <span className="toast-dot" />
           <span className="toast-msg">{t.message}</span>
+          <button type="button" className="toast-x" aria-label="إغلاق" onClick={(e) => { e.stopPropagation(); onDismiss(t.id); }}>×</button>
         </div>
       ))}
     </div>

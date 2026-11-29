@@ -1,9 +1,13 @@
 "use client";
 
-// مراقب الاستحقاقات: يفحص المهام والاجتماعات والفواتير دورياً ويولّد
-// تنبيهات (توست + مركز الإشعارات) للبنود القريبة أو المتأخرة، مع منع التكرار.
+// مراقب الاستحقاقات: يفحص المهام والاجتماعات والفواتير دورياً ويولّد تنبيهات للبنود القريبة أو المتأخرة:
+//   • كل بند يُسجَّل في مركز الإشعارات (الجرس)
+//   • توست واحد مجمّع («عندك 5 بانتظار اعتمادك و3 قرارات جديدة») يفتح الجرس عند الضغط
+// منع التكرار: لا يُعاد تنبيه سبق — مسجّل في سجل المستخدم (الجهاز + السحابة، فيبقى على أي جهاز
+// وبعد «مسح الكل»)، أو موجود في الجرس (مقروءاً أو لا).
 import { useEffect, useRef } from "react";
-import { tasksStore, meetingsStore, invoicesStore, paymentsStore, notificationsStore } from "@/lib/store";
+import { tasksStore, meetingsStore, invoicesStore, paymentsStore, notificationsStore, appSettings } from "@/lib/store";
+import { summarizeAlerts, mergeAlerted } from "@/lib/alertSummary.mjs";
 import { useNotifications } from "@/components/NotificationsProvider";
 import { useRole } from "@/components/RoleProvider";
 import { invoiceState, isDone } from "@/lib/constants";
@@ -19,8 +23,10 @@ function writeAlerted(obj) {
   try { window.localStorage.setItem(ALERTED_KEY, JSON.stringify(obj)); } catch {}
 }
 
+const cloudKey = (id) => `alerted_${id}`;
+
 export default function DeadlineAlerts() {
-  const { pushToast, reload: reloadNotifs } = useNotifications();
+  const { pushToast, reload: reloadNotifs, openBell } = useNotifications();
   const { role, canFinance, canApprove, scopeProjects, ready, viewer, decisionBlockFor } = useRole();
   const blockRef = useRef(decisionBlockFor);
   blockRef.current = decisionBlockFor;
@@ -40,16 +46,26 @@ export default function DeadlineAlerts() {
     let cancelled = false;
 
     async function scan() {
-      const alerted = readAlerted();
       const today = startOfDay(new Date());
       const now = Date.now();
+      // سجل ما نُبّه عليه: الجهاز + المحفوظ للمستخدم سحابياً (حتى لا يتكرر على جهاز آخر)
+      const cloud = meId ? await appSettings.get(cloudKey(meId)).catch(() => null) : null;
+      const alerted = mergeAlerted(readAlerted(), cloud && typeof cloud === "object" ? cloud : {}, { now });
+      // وما هو موجود أصلاً في الجرس (مقروءاً أو لا) لا يُعاد
+      const inBell = new Set();
+      try {
+        const mine = await notificationsStore.listFor(viewer, 300);
+        (mine || []).forEach((n) => n.title && inBell.add(n.title));
+      } catch {}
       const fresh = [];
 
-      const push = (rawKey, tone, message) => {
+      // cat: تصنيف البند للتوست المجمّع (review | decision | overdue | soon | meeting | invoiceOverdue | invoiceSoon)
+      const push = (rawKey, tone, message, cat) => {
         const key = `${meName}|${rawKey}`; // لكل مستخدم تنبيهاته (حتى على جهاز مشترك)
         if (alerted[key]) return;
         alerted[key] = now;
-        fresh.push({ tone, message });
+        if (inBell.has(message)) return; // مسجّل في الجرس من جلسة/جهاز سابق
+        fresh.push({ tone, message, cat });
       };
       const scope = scopeRef.current;
       const inScope = (proj) => !scope || scope.includes(proj);
@@ -61,20 +77,20 @@ export default function DeadlineAlerts() {
         // دورة الاعتماد: طلبات المراجعة (لسيم) وقرارات الاعتماد (لڤيوليت)
         (tasks || []).filter((t) => inScope(t.project)).forEach((t) => {
           if (canApprove && t.status === "Pending Review" && !blockRef.current(t)) {
-            push(`review:${t.id}:${t.ready_at || ""}`, "info", `بانتظار اعتمادك: ${t.task}`);
+            push(`review:${t.id}:${t.ready_at || ""}`, "info", `بانتظار اعتمادك: ${t.task}`, "review");
           }
           if (!isClient && t.reviewed_at && (!me || t.assigned_to === me || t.ready_by === me || role === "manager")) {
             const recent = now - new Date(t.reviewed_at).getTime() < 7 * DAY;
-            if (recent && t.status === "Revision Needed") push(`decision:${t.id}:${t.reviewed_at}`, "danger", `مطلوب تعديل: ${t.task}${t.review_note ? ` — ${t.review_note}` : ""}`);
-            if (recent && t.status === "Approved") push(`decision:${t.id}:${t.reviewed_at}`, "success", `اعتمدت سيم: ${t.task}`);
+            if (recent && t.status === "Revision Needed") push(`decision:${t.id}:${t.reviewed_at}`, "danger", `مطلوب تعديل: ${t.task}${t.review_note ? ` — ${t.review_note}` : ""}`, "decision");
+            if (recent && t.status === "Approved") push(`decision:${t.id}:${t.reviewed_at}`, "success", `اعتمدت سيم: ${t.task}`, "decision");
           }
         });
         if (isClient) throw new Error("skip"); // لا تنبيهات تشغيلية للعميل
         (tasks || []).filter((t) => !isDone(t) && t.due_date && inScope(t.project)).forEach((t) => {
           const due = startOfDay(new Date(t.due_date));
           if (isNaN(due)) return;
-          if (due < today) push(`task:${t.id}:overdue`, "danger", `مهمة متأخرة: ${t.task}`);
-          else if (due <= today + 3 * DAY) push(`task:${t.id}:soon`, "info", `مهمة قريبة الاستحقاق: ${t.task}`);
+          if (due < today) push(`task:${t.id}:overdue`, "danger", `مهمة متأخرة: ${t.task}`, "overdue");
+          else if (due <= today + 3 * DAY) push(`task:${t.id}:soon`, "info", `مهمة قريبة الاستحقاق: ${t.task}`, "soon");
         });
       } catch {}
 
@@ -87,7 +103,7 @@ export default function DeadlineAlerts() {
           if (start >= now && start <= now + DAY) {
             const d = new Date(m.start_at);
             const time = d.toLocaleString("ar-SA-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit" });
-            push(`meeting:${m.id}:soon`, "info", `اجتماع قريب: ${m.title} — ${time}`);
+            push(`meeting:${m.id}:soon`, "info", `اجتماع قريب: ${m.title} — ${time}`, "meeting");
           }
         });
       } catch {}
@@ -103,16 +119,18 @@ export default function DeadlineAlerts() {
             const st = invoiceState(inv, paidByInv[inv.id] || 0);
             if (st.key === "paid") return;
             const due = inv.due_date ? startOfDay(new Date(inv.due_date)) : NaN;
-            if (st.key === "overdue") push(`invoice:${inv.id}:overdue`, "danger", `فاتورة متأخرة السداد: ${inv.number} (${inv.project || "عام"})`);
-            else if (!isNaN(due) && due <= today + 5 * DAY) push(`invoice:${inv.id}:soon`, "info", `فاتورة مستحقة قريباً: ${inv.number} (${inv.project || "عام"})`);
+            if (st.key === "overdue") push(`invoice:${inv.id}:overdue`, "danger", `فاتورة متأخرة السداد: ${inv.number} (${inv.project || "عام"})`, "invoiceOverdue");
+            else if (!isNaN(due) && due <= today + 5 * DAY) push(`invoice:${inv.id}:soon`, "info", `فاتورة مستحقة قريباً: ${inv.number} (${inv.project || "عام"})`, "invoiceSoon");
           });
         } catch {}
       }
 
-      if (cancelled || !fresh.length) { writeAlerted(alerted); return; }
       writeAlerted(alerted);
-      // اعرض التوست + سجّل في مركز الإشعارات
-      fresh.slice(0, 8).forEach((f) => pushToast(f.message, f.tone));
+      if (meId) appSettings.set(cloudKey(meId), alerted).catch(() => {});
+      if (cancelled || !fresh.length) return;
+      // سجّل كل بند في مركز الإشعارات، وتوست واحد مجمّع يفتح الجرس
+      const sum = summarizeAlerts(fresh);
+      if (sum) pushToast(`${sum.message}${sum.count > 1 ? " — اضغط للتفاصيل" : ""}`, sum.tone, { kind: "notif", onClick: openBell });
       for (const f of fresh) {
         // تنبيهات محسوبة لهذا المستخدم → تُحفظ له وحده
         await notificationsStore.send([meId], { kind: "info", entity: "تنبيه", title: f.message, body: "", read: false }).catch(() => {});
@@ -125,7 +143,7 @@ export default function DeadlineAlerts() {
     const t0 = setTimeout(() => { if (!ran.current) { ran.current = true; scan(); } }, 2500);
     const iv = setInterval(scan, 30 * 60 * 1000);
     return () => { cancelled = true; clearTimeout(t0); clearInterval(iv); };
-  }, [ready, role, canFinance, canApprove, scopeKey, meName, meId, pushToast, reloadNotifs]);
+  }, [ready, role, canFinance, canApprove, scopeKey, meName, meId, pushToast, reloadNotifs, openBell]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }

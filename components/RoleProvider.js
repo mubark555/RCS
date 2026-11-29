@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
-import { usersStore, projectsStore, appSettings } from "@/lib/store";
+import { usersStore, projectsStore, appSettings, setStoreActor } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { projManagers, projClients, projMembers, userProjects, PROJECTS } from "@/lib/constants";
@@ -176,6 +176,8 @@ export function RoleProvider({ children }) {
   }, []);
 
   const viewer = users.find((u) => u.id === viewerId) || null;
+  // من يرفع الملفات (files.uploaded_by + سجل الأنشطة) — يُضبط مباشرة قبل أي رفع
+  setStoreActor(viewer);
   // في السحابة، المستخدم غير المعروف ليس مديراً افتراضياً
   const role = viewer?.role || (isCloud ? "client" : "manager");
 

@@ -5,6 +5,7 @@ import { useSettings, DEFAULT_SETTINGS } from "@/components/SettingsProvider";
 import BrandMark from "@/components/BrandMark";
 import { useRole } from "@/components/RoleProvider";
 import NotifSettings from "@/components/NotifSettings";
+import ArchiveIndexSettings from "@/components/ArchiveIndexSettings";
 import Icon from "@/components/Icon";
 import Link from "next/link";
 
@@ -172,6 +173,8 @@ export default function SettingsPage() {
         </p>
         <Link href="/team?tab=perms" className="btn primary" style={{ display: "inline-flex" }}><Icon name="shield" size={16} /> فتح مصفوفة الصلاحيات</Link>
       </div>
+
+      <ArchiveIndexSettings />
 
       <NotifSettings />
     </div>

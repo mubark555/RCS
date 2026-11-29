@@ -268,6 +268,68 @@ begin
 exception when undefined_object then null;  -- لا توجد publication (بيئة غير Supabase)
 end $$;
 
+-- ------------------------- فهرس وأرشفة الملفات -------------------------
+-- سجل موحّد لكل ملف في GCC برقم أرشفة ثابت GCC-<مشروع>-<تصنيف>-<سنة>-<تسلسل>
+-- الترقيم والصلاحيات والكتابة (file_index_upsert) في: supabase/migrations/2026-11-28-file-index.sql
+alter table public.files add column if not exists uploaded_by       text default '';
+alter table public.files add column if not exists uploaded_by_email text default '';
+
+create table if not exists public.file_index (
+  id                uuid primary key default gen_random_uuid(),
+  archive_code      text        not null unique,
+  name              text        not null default '',
+  ext               text        default '',
+  mime              text        default '',
+  size              bigint      default 0,
+  source            text        not null,   -- archive | task_attachment | finance | project_file | task_comment | chat | drive | link
+  source_ref        text        not null,   -- id صف files / <comment id>#<رقم المرفق> / Drive file id …
+  storage           text        not null default 'supabase', -- supabase | drive | external
+  storage_path      text        default '',
+  drive_file_id     text        default '',
+  drive_path        text        default '',
+  url               text        default '',
+  project           text        default '',
+  category          text        default '',
+  task_id           text        default '',
+  task_title        text        default '',
+  uploaded_by_name  text        default '',
+  uploaded_by_email text        default '',
+  uploaded_by_role  text        default '',
+  uploaded_at       timestamptz not null default now(),
+  confidentiality   text        not null default 'internal', -- public | internal | finance
+  status            text        not null default 'active',   -- active | deleted
+  deleted_at        timestamptz,
+  deleted_by        text        default '',
+  checksum          text        default '',
+  note              text        default '',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  constraint file_index_source_chk  check (source in ('archive','task_attachment','finance','project_file','task_comment','chat','drive','link')),
+  constraint file_index_storage_chk check (storage in ('supabase','drive','external')),
+  constraint file_index_conf_chk    check (confidentiality in ('public','internal','finance')),
+  constraint file_index_status_chk  check (status in ('active','deleted')),
+  constraint file_index_source_ref_uq unique (source, source_ref)
+);
+create index if not exists file_index_project_idx  on public.file_index (project);
+create index if not exists file_index_uploaded_idx on public.file_index (uploaded_at desc);
+create index if not exists file_index_status_idx   on public.file_index (status);
+create index if not exists file_index_drive_idx    on public.file_index (drive_file_id) where drive_file_id <> '';
+create index if not exists file_index_checksum_idx on public.file_index (checksum) where checksum <> '';
+
+-- عدّاد التسلسل السنوي لأرقام الأرشفة
+create table if not exists public.archive_counters (
+  year int primary key,
+  last int not null default 0
+);
+
+-- ما شوهد في كل تشغيل لمزامنة الفهرس (مؤقت — يُمسح بعد انتهاء التشغيل)
+create table if not exists public.archive_sync_seen (
+  run_id     text not null,
+  source     text not null,
+  source_ref text not null,
+  primary key (run_id, source, source_ref)
+);
+
 -- =====================================================================
 --  سياسات الوصول (RLS)
 --  الجداول مغلقة افتراضياً (RLS مفعّل). سياسات الوصول للأعضاء الفعّالين فقط
@@ -286,6 +348,9 @@ alter table public.invoices enable row level security;
 alter table public.payments enable row level security;
 alter table public.activity enable row level security;
 alter table public.task_comments enable row level security;
+alter table public.file_index enable row level security;
+alter table public.archive_counters enable row level security;
+alter table public.archive_sync_seen enable row level security;
 
 -- =====================================================================
 --  التخزين (Storage): أنشئ bucket باسم archive

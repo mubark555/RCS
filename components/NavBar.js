@@ -8,7 +8,7 @@ const LINKS = [
   { href: "/", label: "لوحة المؤشرات" },
   { href: "/tasks", label: "المهام" },
   { href: "/meetings", label: "الاجتماعات" },
-  { href: "/archive", label: "الأرشيف" },
+  { href: "/archive", label: "فهرس الأرشيف" },
 ];
 
 export default function NavBar() {

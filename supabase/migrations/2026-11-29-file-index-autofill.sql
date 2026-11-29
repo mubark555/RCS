@@ -479,6 +479,10 @@ end $$;
 -- category_manual: صف عُدّل تصنيفه يدوياً — المزامنة والاستنتاج من مسار Drive / نوع الملف لا يغيّرانه.
 -- رقم الأرشفة لا يتغير أبداً (الـ guard يثبّته)، حتى لو تغيّر التصنيف.
 alter table public.file_index add column if not exists category_manual boolean not null default false;
+-- الاسم الواضح (title): اسم مفهوم للملف (مثل «لقطات جولة العلا — اليوم الأول» بدل C3907.MP4).
+-- لا يغيّر اسم الملف في Drive ولا في التخزين، ولا رقم الأرشفة.
+alter table public.file_index add column if not exists title text not null default '';
+create index if not exists file_index_untitled_idx on public.file_index ((title = '')) where status = 'active';
 
 create or replace function public.file_index_upsert(p jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
@@ -516,6 +520,8 @@ begin
       v_new := jsonb_populate_record(v_old, v_clean);
       -- تصنيف عُدّل يدوياً من الفهرس لا تغيّره المزامنة ولا الاستنتاج التلقائي
       if v_old.category_manual then v_new.category := v_old.category; end if;
+      -- الاسم الواضح يُعدَّل فقط من file_index_set_title — المزامنة وأي upsert لا تمسحه ولا تغيّره
+      v_new.title := v_old.title;
       v_conf := case when v_new.source = 'finance' or trim(coalesce(v_new.category, '')) in ('مالية', 'فواتير')
                      then 'finance' else v_new.confidentiality end;
       -- يجب أن يملك صلاحية على الصف القديم والجديد معاً
@@ -634,6 +640,33 @@ begin
   return jsonb_build_object('updated', v_n, 'skipped', v_skip);
 end $$;
 
+create or replace function public.file_index_set_title(p_id text, p_title text)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+declare
+  r      public.file_index;
+  v_t    text := left(regexp_replace(trim(coalesce(p_title, '')), '\s+', ' ', 'g'), 200);
+begin
+  select * into r from public.file_index where id::text = p_id for update;
+  if not found then raise exception 'الملف غير موجود في الفهرس'; end if;
+  if not public.is_service_call() then
+    if not (public.is_member() and (public.perm_level('archive') >= 2 or public.perm_level('projects') >= 2)) then
+      raise exception 'التسمية لمن يملك تعديل «فهرس الأرشيف» أو «المشاريع»' using errcode = '42501';
+    end if;
+    if (r.confidentiality = 'finance' and public.perm_level('finance') < 2)
+       or (public.client_limited() and not (coalesce(r.project, '') = any(public.my_projects()))) then
+      raise exception 'لا تملك صلاحية على هذا الملف' using errcode = '42501';
+    end if;
+  end if;
+  if r.title is distinct from v_t then
+    update public.file_index set title = v_t where id = r.id returning * into r;
+    insert into public.activity (actor, action, entity, label, entity_id, project)
+    values (coalesce(nullif(public.file_index_me(), ''), 'غير معروف'), 'update', 'ملف',
+            format('%s — %s', r.archive_code, case when v_t = '' then 'حذف الاسم الواضح' else 'الاسم الواضح: ' || v_t end),
+            r.id::text, coalesce(r.project, ''));
+  end if;
+  return jsonb_build_object('id', r.id, 'title', r.title, 'archive_code', r.archive_code);
+end $$;
+
 -- صلاحيات الدوال: الداخلية لا تُستدعى من API
 do $$
 declare f text;
@@ -649,5 +682,7 @@ end $$;
 grant execute on function public.file_index_backfill() to authenticated;
 revoke all on function public.file_index_set_category(text[], text) from public, anon;
 grant execute on function public.file_index_set_category(text[], text) to authenticated;
+revoke all on function public.file_index_set_title(text, text) from public, anon;
+grant execute on function public.file_index_set_title(text, text) to authenticated;
 
 commit;

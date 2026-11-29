@@ -10,7 +10,7 @@ import { SOURCES, CONFIDENTIALITY, STATUSES, UNKNOWN_UPLOADER } from "@/lib/arch
 import { projectDriveTarget, uploadToProjectDrive } from "@/lib/driveUpload";
 import { INDEX_CATEGORIES } from "@/lib/driveIndex.mjs";
 import { driveReal } from "@/lib/driveClient";
-import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS } from "@/lib/archiveView.mjs";
+import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS, annotateRows, isUntitled } from "@/lib/archiveView.mjs";
 
 const CATEGORIES = INDEX_CATEGORIES;
 
@@ -75,7 +75,8 @@ export default function ArchivePage() {
     })();
   }, [ready, scopeProjects, canFinance]);
 
-  const visible = useMemo(() => visibleIndexRows(rows || [], { scopeProjects, canFinance }), [rows, scopeProjects, canFinance]);
+  // الاسم الواضح + ربط الملفات المرافقة (C3907M01.XML ← C3907.MP4) بعد تطبيق الصلاحيات
+  const visible = useMemo(() => annotateRows(visibleIndexRows(rows || [], { scopeProjects, canFinance })), [rows, scopeProjects, canFinance]);
   const filtered = useMemo(() => filterIndexRows(visible, f), [visible, f]);
   const stats = useMemo(() => indexStats(visible), [visible]);
   const opts = useMemo(() => filterOptions(visible), [visible]);
@@ -90,6 +91,54 @@ export default function ArchivePage() {
   const allShownSelected = shownIds.length > 0 && shownIds.every((id) => sel.has(id));
   const toggle = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleShown = () => setSel((s) => { const n = new Set(s); shownIds.forEach((id) => (allShownSelected ? n.delete(id) : n.add(id))); return n; });
+
+  // ---------- التسمية السريعة من الصف ----------
+  // الصلاحية: تعديل الأرشيف أو المشاريع (+ المالية لملفاتها). لا يغيّر اسم الملف في Drive ولا رقم الأرشفة.
+  const canRename = (r) => (canEdit || can("projects", "edit")) && r.status === "active" && !r.companion_of
+    && (r.confidentiality !== "finance" || canFinanceEdit);
+  const [editing, setEditing] = useState(null); // { id, draft }
+  const doneEdit = useRef(false);
+
+  function startEdit(r) {
+    if (!canRename(r)) return;
+    doneEdit.current = false;
+    setEditing({ id: String(r.id), draft: r.title || "" });
+  }
+  async function saveTitle(id, draft) {
+    const old = (rows || []).find((x) => String(x.id) === id);
+    const t = String(draft || "").trim().replace(/\s+/g, " ").slice(0, 200);
+    if (!old || (old.title || "") === t) return;
+    setRows((rs) => rs.map((x) => (String(x.id) === id ? { ...x, title: t } : x))); // فوري، والحفظ بالخلفية
+    try {
+      await fileIndexStore.setTitle(id, t);
+    } catch (e) {
+      setRows((rs) => rs.map((x) => (String(x.id) === id ? { ...x, title: old.title || "" } : x)));
+      setToast(/file_index_set_title|title/.test(e?.message || "") && /exist|schema cache|not find/i.test(e?.message || "")
+        ? "التسمية تحتاج تشغيل supabase/migrations/2026-11-29-file-index-autofill.sql أولاً."
+        : `تعذّر حفظ الاسم (${old.archive_code}): ${e?.message || e}`);
+    }
+  }
+  // Enter: حفظ · Esc: إلغاء · Tab/↓: حفظ والانتقال للتالي · Shift+Tab/↑: للسابق
+  function onEditKey(e, r) {
+    const move = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 0;
+    if (e.key === "Escape") { e.preventDefault(); doneEdit.current = true; setEditing(null); return; }
+    if (e.key === "Enter") { e.preventDefault(); doneEdit.current = true; saveTitle(String(r.id), editing.draft); setEditing(null); return; }
+    if (!move) return;
+    e.preventDefault();
+    doneEdit.current = true;
+    const list = filtered.slice(0, limit).filter(canRename);
+    const i = list.findIndex((x) => String(x.id) === String(r.id));
+    const nxt = list[i + move];
+    saveTitle(String(r.id), editing.draft);
+    if (nxt) { doneEdit.current = false; setEditing({ id: String(nxt.id), draft: nxt.title || "" }); }
+    else setEditing(null);
+  }
+  function onEditBlur(r) {
+    if (doneEdit.current) return;
+    doneEdit.current = true;
+    saveTitle(String(r.id), editing?.draft);
+    setEditing(null);
+  }
 
   async function applyBulk() {
     if (!bulkCat || !selected.length) return;
@@ -125,7 +174,11 @@ export default function ArchivePage() {
   }
 
   // تصدير Excel: نفس الصفوف المعروضة (الصلاحيات + الفلاتر الحالية) — exceljs يُحمَّل عند الضغط فقط
+  // التصدير يشمل الملفات المرافقة أيضاً (ملفات حقيقية في Drive) حتى لو كانت مخفية في الجدول
+  const exportRows = useMemo(() => (f.companions || f.untitled ? filtered : filterIndexRows(visible, { ...f, companions: true })), [visible, filtered, f]);
+
   async function exportExcel() {
+    const filtered = exportRows;
     if (!filtered.length) { setToast("ما فيه ملفات تطابق الفلاتر للتصدير."); return; }
     setExporting(true);
     try {
@@ -245,6 +298,9 @@ export default function ArchivePage() {
         <StatCard ico="file" tone="blue" v={stats.total.toLocaleString("en-US")} k="إجمالي الملفات" />
         <StatCard ico="folder" tone="teal" v={fmtBytes(stats.size)} k="الحجم الكلي" />
         <StatCard ico="calendar" tone="amber" v={stats.thisMonth.toLocaleString("en-US")} k="ملفات هذا الشهر" />
+        <StatCard ico="edit" tone="violet" v={stats.untitled.toLocaleString("en-US")} k="بدون اسم واضح"
+          on={f.untitled} onClick={() => { setF((s) => ({ ...s, untitled: !s.untitled, status: "active" })); setLimit(PAGE); }}
+          title="ملفات اسمها رمز من الكاميرا أو بلا اسم مفهوم — اضغط للفلترة ثم سمّها من الجدول" />
         <StatCard ico="alert" tone="red" v={stats.incomplete.toLocaleString("en-US")} k="ناقصة البيانات"
           on={f.incomplete} onClick={() => { setF((s) => ({ ...s, incomplete: !s.incomplete, status: "active" })); setLimit(PAGE); }}
           title="بلا مشروع، أو بلا تصنيف، أو رافعها غير معروف — اضغط للفلترة" />
@@ -278,6 +334,14 @@ export default function ArchivePage() {
           <option value="deleted">محذوف</option>
           <option value="all">الكل</option>
         </select>
+        <label className="aix-check" title="ملفات الكاميرا المرافقة (XML/THM…) مربوطة بالفيديو وتأخذ اسمه">
+          <input type="checkbox" checked={f.untitled} onChange={(e) => { setF((s) => ({ ...s, untitled: e.target.checked })); setLimit(PAGE); }} /> بدون اسم
+        </label>
+        {stats.companions > 0 && (
+          <label className="aix-check" title="ملفات الكاميرا المرافقة (XML/THM…) مربوطة بالفيديو وتأخذ اسمه">
+            <input type="checkbox" checked={f.companions} onChange={(e) => { setF((s) => ({ ...s, companions: e.target.checked })); setLimit(PAGE); }} /> إظهار المرافقة ({stats.companions.toLocaleString("en-US")})
+          </label>
+        )}
         {active && <button className="btn sm ghost" onClick={() => { setF(EMPTY_FILTERS); setLimit(PAGE); }}>مسح الفلاتر</button>}
       </div>
 
@@ -321,7 +385,26 @@ export default function ArchivePage() {
                     {canBulk && <td className="aix-chk"><input type="checkbox" aria-label={`تحديد ${r.archive_code}`} checked={sel.has(String(r.id))} onChange={() => toggle(String(r.id))} /></td>}
                     <td><code dir="ltr" className="aix-code-cell">{r.archive_code}</code></td>
                     <td className="aix-name">
-                      <span title={r.name}>{r.name}</span>
+                      {editing?.id === String(r.id) ? (
+                        <input className="aix-title-in" autoFocus value={editing.draft} maxLength={200} dir="auto"
+                          placeholder="اكتب اسماً واضحاً… (Enter حفظ · Esc إلغاء · Tab التالي)"
+                          aria-label={`الاسم الواضح لـ ${r.name}`}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => setEditing((s) => ({ ...s, draft: e.target.value }))}
+                          onKeyDown={(e) => onEditKey(e, r)} onBlur={() => onEditBlur(r)} />
+                      ) : (
+                        <div className="aix-title-row">
+                          {r.display_title
+                            ? <b className={`aix-title${canRename(r) ? " can" : ""}`} title={canRename(r) ? "اضغط للتعديل" : r.display_title} onClick={() => startEdit(r)}>{r.display_title}</b>
+                            : <span className="aix-untitled-tag">بدون اسم</span>}
+                          {canRename(r) && (
+                            <button type="button" className="aix-pen" onClick={() => startEdit(r)} title="تسمية الملف" aria-label={`تسمية ${r.name}`}><Icon name="edit" size={13} /></button>
+                          )}
+                        </div>
+                      )}
+                      <small className={r.display_title ? "muted aix-orig" : "aix-orig strong"} title={r.name} dir="auto"
+                        onClick={() => !r.display_title && startEdit(r)}>{r.name}</small>
+                      {r.companion_of && <small className="aix-comp">مرافق لـ {r.companion_of.name}</small>}
                       {r.drive_path && <small className="muted" title={r.drive_path}>{r.drive_path}</small>}
                       {r.note && <small className="muted" title={r.note}>{r.note}</small>}
                     </td>
@@ -404,7 +487,7 @@ function themeFromCss() {
   };
 }
 
-const TONES = { blue: ["#eaf1fd", "#2563eb"], teal: ["var(--teal-soft)", "var(--teal)"], amber: ["#fbf0de", "#c88a2e"], red: ["var(--primary-soft)", "var(--primary-2)"] };
+const TONES = { blue: ["#eaf1fd", "#2563eb"], teal: ["var(--teal-soft)", "var(--teal)"], amber: ["#fbf0de", "#c88a2e"], red: ["var(--primary-soft)", "var(--primary-2)"], violet: ["#f1ecfd", "#7c3aed"] };
 function StatCard({ ico, tone, v, k, onClick, on, title }) {
   const [bg, fg] = TONES[tone] || TONES.blue;
   const Tag = onClick ? "button" : "div";

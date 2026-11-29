@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS } from "../lib/archiveView.mjs";
+import { visibleIndexRows, filterIndexRows, indexStats, missingFields, fmtBytes, filterOptions, permalink, EMPTY_FILTERS, annotateRows, companionMap, isUntitled } from "../lib/archiveView.mjs";
 import { UNKNOWN_UPLOADER } from "../lib/archiveIndex.mjs";
 
 const rows = [
@@ -41,7 +41,7 @@ test("الفلاتر: الحالة الافتراضية فعّال، والمش�
 
 test("العدادات: الإجمالي والحجم وهذا الشهر وناقصة البيانات (الفعّالة فقط)", () => {
   const s = indexStats(rows, new Date("2026-11-28T12:00:00Z"));
-  assert.deepEqual(s, { total: 4, size: 1710, thisMonth: 3, incomplete: 1, deleted: 1 });
+  assert.deepEqual(s, { total: 4, size: 1710, thisMonth: 3, incomplete: 1, deleted: 1, untitled: 4, companions: 0 });
 });
 
 test("بيانات ناقصة", () => {
@@ -56,4 +56,40 @@ test("الحجم المقروء، وخيارات الفلاتر، والرابط
   assert.equal(fmtBytes(5 * 1024 * 1024), "5.0 MB");
   assert.deepEqual(filterOptions(rows).sources, ["archive", "drive", "finance"]);
   assert.equal(permalink("https://pm.vuletmedia.com/", "abc-1"), "https://pm.vuletmedia.com/archive?file=abc-1");
+});
+
+const CAM = "seem / ZL Tours / 05-Raw Videos / ";
+const camRows = () => [
+  ["1", "C3907.MP4", "لقطات جولة العلا"], ["2", "C3907M01.XML", ""], ["3", "C3908.MP4", ""], ["4", "C3908M01.XML", ""],
+  ["5", "C39071.XML", ""], ["6", "notes.xml", ""], ["7", "C3907.THM", ""],
+].map(([id, name, title]) => ({ id, name, title, drive_path: CAM + name, source: "drive", project: "ZL.Tours", status: "active", category: "تسجيلات", uploaded_by_name: "x" }));
+
+test("الملفات المرافقة تُربط بالفيديو في نفس المجلد وتأخذ اسمه الواضح", () => {
+  const m = companionMap(camRows());
+  assert.equal(m.get("2").name, "C3907.MP4");
+  assert.equal(m.get("4").name, "C3908.MP4");
+  assert.equal(m.get("7").name, "C3907.THM".replace(".THM", ".MP4"));
+  assert.ok(!m.has("5"), "لاحقة رقمية فقط ليست مرافقة");
+  assert.ok(!m.has("6"));
+  // مجلد مختلف: لا ربط
+  const other = [{ id: "a", name: "C1.MP4", drive_path: "seem / A / C1.MP4" }, { id: "b", name: "C1M01.XML", drive_path: "seem / B / C1M01.XML" }];
+  assert.equal(companionMap(other).size, 0);
+  const a = annotateRows(camRows());
+  assert.equal(a[1].display_title, "لقطات جولة العلا");
+  assert.equal(a[1].companion_of.name, "C3907.MP4");
+  assert.equal(a[3].display_title, "");
+});
+
+test("فلتر «بدون اسم»، والمرافقة مخفية افتراضياً، والبحث بالاسم الواضح", () => {
+  const a = annotateRows(camRows());
+  const names = (f) => filterIndexRows(a, { ...EMPTY_FILTERS, ...f }).map((r) => r.name);
+  assert.deepEqual(names({}), ["C3907.MP4", "C3908.MP4", "C39071.XML", "notes.xml"]);
+  assert.deepEqual(names({ untitled: true }), ["C3908.MP4", "C39071.XML", "notes.xml"]);
+  assert.equal(names({ companions: true }).length, 7);
+  assert.deepEqual(names({ q: "جولة" }), ["C3907.MP4"]);
+  assert.deepEqual(names({ q: "جولة", companions: true }), ["C3907.MP4", "C3907M01.XML", "C3907.THM"]);
+  assert.equal(isUntitled(a[1]), false); // المرافق لا يحتاج تسمية
+  const st = indexStats(a);
+  assert.equal(st.untitled, 3);
+  assert.equal(st.companions, 3);
 });

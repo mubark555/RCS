@@ -251,5 +251,9 @@ begin
   end loop;
 end $$;
 alter table public.file_index drop column if exists category_manual;
+-- الاسم الواضح: ⚠️ حذف العمود يضيّع الأسماء — خذ نسخة أولاً إن احتجتها: select archive_code, title from public.file_index where title <> '';
+drop function if exists public.file_index_set_title(text, text);
+drop index if exists public.file_index_untitled_idx;
+alter table public.file_index drop column if exists title;
 
 commit;
